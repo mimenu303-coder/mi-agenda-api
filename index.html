@@ -1,5 +1,3 @@
-index.html
-100%
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -533,21 +531,11 @@ index.html
       backdrop-filter: blur(4px);
     }
 
-    #modal-agendar {
-      z-index: 65;
-    }
+    #modal-agendar { z-index: 65; }
+    #modal-modificar { z-index: 65; }
+    #modal-registro { z-index: 80; }
 
-    #modal-modificar {
-      z-index: 65;
-    }
-
-    #modal-registro {
-      z-index: 80;
-    }
-
-    .modal-backdrop.open {
-      display: flex;
-    }
+    .modal-backdrop.open { display: flex; }
 
     .modal-card {
       width: 100%;
@@ -576,10 +564,7 @@ index.html
       text-align: center;
     }
 
-    .field-group {
-      margin-bottom: 11px;
-    }
-
+    .field-group { margin-bottom: 11px; }
     .field-label {
       display: block;
       font-size: 12px;
@@ -587,17 +572,13 @@ index.html
       color: var(--fg-secondary);
       margin-bottom: 4px;
     }
-
     .field-row-hdr {
       display: flex;
       justify-content: space-between;
       align-items: center;
       margin-bottom: 4px;
     }
-
-    .w-full {
-      width: 100%;
-    }
+    .w-full { width: 100%; }
 
     .tabs-bar {
       display: grid;
@@ -657,9 +638,7 @@ index.html
       backdrop-filter: blur(2px);
     }
 
-    .loading-overlay.open {
-      display: flex;
-    }
+    .loading-overlay.open { display: flex; }
 
     .loading-box {
       background: var(--bg-card);
@@ -680,9 +659,7 @@ index.html
       animation: spin 0.8s linear infinite;
     }
 
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
+    @keyframes spin { to { transform: rotate(360deg); } }
 
     .toast {
       position: fixed;
@@ -836,7 +813,7 @@ index.html
     </div>
   </div>
 
-  <!-- OVERLAY DE CARGA ("TRABAJANDO...") -->
+  <!-- OVERLAY DE CARGA -->
   <div id="loading-overlay" class="loading-overlay">
     <div class="loading-box">
       <div class="spinner"></div>
@@ -848,6 +825,8 @@ index.html
   <div id="toast" class="toast"></div>
 
   <script>
+    const API_BASE = window.BAR_SAP_API_BASE || '';
+
     const state = {
       screen: 'inicio',
       clienteActual: null,
@@ -882,10 +861,10 @@ index.html
       t._hid = setTimeout(() => t.classList.remove('show'), 2600);
     }
 
-    async function api(url, opts = {}, loadingMsg = null) {
+    async function api(path, opts = {}, loadingMsg = null) {
       if (loadingMsg) setLoading(true, loadingMsg);
       try {
-        const res = await fetch(url, opts);
+        const res = await fetch(`${API_BASE}${path}`, opts);
         const data = await res.json();
         if (!res.ok || data.ok === false) {
           throw new Error(data.error || 'Error en el servidor');
@@ -914,15 +893,9 @@ index.html
       }
     }
 
-    function abrirModal(id) {
-      document.getElementById(id).classList.add('open');
-    }
+    function abrirModal(id) { document.getElementById(id).classList.add('open'); }
+    function cerrarModal(id) { document.getElementById(id).classList.remove('open'); }
 
-    function cerrarModal(id) {
-      document.getElementById(id).classList.remove('open');
-    }
-
-    // ---------------- INICIO ----------------
     function mostrarInicio() {
       limpiarTemporizadores();
       state.screen = 'inicio';
@@ -947,7 +920,6 @@ index.html
       `;
     }
 
-    // ---------------- REGISTRO EMERGENTE ----------------
     function abrirRegistro() {
       ['reg-celular', 'reg-alias', 'reg-nombre', 'reg-cumple'].forEach(id => {
         document.getElementById(id).value = '';
@@ -966,14 +938,8 @@ index.html
       const nombre = document.getElementById('reg-nombre').value.trim();
       const cumple = document.getElementById('reg-cumple').value.trim();
 
-      if (!celular) {
-        showToast('Debes ingresar tu número de celular.');
-        return;
-      }
-      if (!nombre) {
-        showToast('Debes ingresar tu nombre y apellido.');
-        return;
-      }
+      if (!celular) return showToast('Debes ingresar tu número de celular.');
+      if (!nombre) return showToast('Debes ingresar tu nombre y apellido.');
 
       try {
         const data = await api('/api/clientes', {
@@ -987,9 +953,7 @@ index.html
         actualizarBarraCliente();
         showToast(`¡Bienvenido, ${data.cliente.nombre}!`);
 
-        if (state.screen === 'inicio') {
-          mostrarInicio();
-        }
+        if (state.screen === 'inicio') mostrarInicio();
         if (document.getElementById('modal-agendar').classList.contains('open')) {
           await poblarSelectClientesAgendar(data.cliente.id);
         }
@@ -998,7 +962,6 @@ index.html
       }
     }
 
-    // ---------------- GALERÍA / REVISTA ----------------
     async function mostrarGaleria() {
       limpiarTemporizadores();
       state.screen = 'galeria';
@@ -1150,7 +1113,6 @@ index.html
       renderGaleriaActual();
     }
 
-    // ---------------- INFORME DE AGENDA ----------------
     function fechasProximosDias(n = 5) {
       const arr = [];
       const base = new Date();
@@ -1269,8 +1231,7 @@ index.html
           porHora[r.hora].push(r);
         });
 
-        let rc = 0;
-        let lc = 0;
+        let rc = 0, lc = 0;
         for (let h = 8; h <= 20; h++) {
           const horaStr = `${String(h).padStart(2, '0')}:00`;
           const citas = porHora[horaStr] || [];
@@ -1372,7 +1333,6 @@ index.html
       }
     }
 
-    // ---------------- AGENDAR DESDE INFORME ----------------
     async function abrirAgendarSlot(fecha, hora) {
       state.agendarFecha = fecha;
       state.agendarHora = hora;
@@ -1416,16 +1376,12 @@ index.html
         const opt = document.createElement('option');
         opt.value = c.id_cliente;
         opt.textContent = c.label;
-        if (selectId && Number(selectId) === Number(c.id_cliente)) {
-          opt.selected = true;
-        }
+        if (selectId && Number(selectId) === Number(c.id_cliente)) opt.selected = true;
         sel.appendChild(opt);
       });
     }
 
-    function abrirRegistroDesdeAgenda() {
-      abrirRegistro();
-    }
+    function abrirRegistroDesdeAgenda() { abrirRegistro(); }
 
     function cambiarTabAgenda(modo) {
       state.agendarModo = modo;
@@ -1467,27 +1423,18 @@ index.html
 
     async function confirmarAgendar() {
       const idCliente = document.getElementById('ag-cliente').value;
-      if (!idCliente) {
-        showToast('Selecciona un cliente.');
-        return;
-      }
+      if (!idCliente) return showToast('Selecciona un cliente.');
 
       let idServicio = '';
       let idEmpleado = null;
 
       if (state.agendarModo === 'AREA') {
         idServicio = document.getElementById('ag-serv-area').value;
-        if (!idServicio) {
-          showToast('Selecciona área y servicio.');
-          return;
-        }
+        if (!idServicio) return showToast('Selecciona área y servicio.');
       } else {
         idEmpleado = document.getElementById('ag-emp').value;
         idServicio = document.getElementById('ag-serv-emp').value;
-        if (!idEmpleado || !idServicio) {
-          showToast('Selecciona empleado y servicio.');
-          return;
-        }
+        if (!idEmpleado || !idServicio) return showToast('Selecciona empleado y servicio.');
       }
 
       try {
@@ -1511,7 +1458,6 @@ index.html
       }
     }
 
-    // ---------------- MODIFICAR / ELIMINAR CITA ----------------
     async function abrirModificarCita(idSerAgen) {
       state.modCitaId = idSerAgen;
       try {
@@ -1553,9 +1499,7 @@ index.html
         const opt = document.createElement('option');
         opt.value = e.id_empleado;
         opt.textContent = e.label;
-        if (preferredEmpId && Number(e.id_empleado) === Number(preferredEmpId)) {
-          opt.selected = true;
-        }
+        if (preferredEmpId && Number(e.id_empleado) === Number(preferredEmpId)) opt.selected = true;
         selEmp.appendChild(opt);
       });
     }
@@ -1563,9 +1507,7 @@ index.html
     async function onChangeModServicio() {
       const idServ = Number(document.getElementById('mod-serv').value);
       const found = state.modServiciosCache.find(s => Number(s.id_servicio) === idServ);
-      if (found) {
-        document.getElementById('mod-precio').value = Number(found.precio || 0).toFixed(2);
-      }
+      if (found) document.getElementById('mod-precio').value = Number(found.precio || 0).toFixed(2);
       await cargarEmpleadosMod(idServ, state.modEmpActual);
     }
 
@@ -1578,17 +1520,14 @@ index.html
       const atendido = document.getElementById('mod-atendida').checked ? 'SI' : 'NO';
 
       if (!fecha || !hora || !idServicio || !idEmpleado || Number.isNaN(precio)) {
-        showToast('Completa todos los campos correctamente.');
-        return;
+        return showToast('Completa todos los campos correctamente.');
       }
 
       try {
         const data = await api(`/api/citas/${state.modCitaId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fecha, hora, id_servicio: idServicio, id_empleado: idEmpleado, precio, atendido
-          }),
+          body: JSON.stringify({ fecha, hora, id_servicio: idServicio, id_empleado: idEmpleado, precio, atendido }),
         }, 'Trabajando... guardando cambios');
 
         cerrarModal('modal-modificar');
@@ -1627,4 +1566,3 @@ index.html
   </script>
 </body>
 </html>
-Mostrando index.html
