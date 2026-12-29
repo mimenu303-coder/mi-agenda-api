@@ -1,3 +1,5 @@
+index.html
+100%
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -273,7 +275,7 @@
                             <span>Ver Galería Pública</span>
                             <i data-lucide="chevron-right" style="width:16px;"></i>
                         </a>
-                        <a id="link-full-bar-sap" href="proyectos/bar-sap/index.html?modo=publico" class="btn-public-action" onclick="return manejarEnlaceAplicativo(event, 'proyectos/bar-sap/index.html')">
+                        <a id="link-full-bar-sap" href="/?modo=publico" class="btn-public-action" onclick="return manejarEnlaceAplicativo(event, '/')">
                             <span id="label-bar-sap">Abrir opción pública de BAR SAP</span>
                             <i data-lucide="arrow-up-right" style="width:16px;"></i>
                         </a>
@@ -343,7 +345,9 @@
     </div>
 
     <script>
-        lucide.createIcons();
+        if (window.lucide && typeof lucide.createIcons === 'function') {
+            lucide.createIcons();
+        }
         const API = '';
 
         function tieneSesionCompleta() {
@@ -371,7 +375,7 @@
                 btnSalir.style.display = 'none';
                 document.getElementById('label-bar-sap').textContent = 'Abrir opción pública de BAR SAP';
                 document.getElementById('label-tripia').textContent = 'Abrir opción pública de MODELO TRIPIA';
-                document.getElementById('label-triaje').textContent = 'Abrir opción pública de TRIAJE';
+                document.getElementById('label-triaje').textContent = 'Abrir TRIAJE (Todas las opciones)' ? 'Abrir opción pública de TRIAJE' : '';
             }
         }
 
@@ -435,10 +439,9 @@
         }
 
         function manejarEnlaceAplicativo(event, rutaBase) {
-            const destino = tieneSesionCompleta()
-                ? `${rutaBase}?modo=completo`
-                : `${rutaBase}?modo=publico`;
-            event.currentTarget.href = destino;
+            const modo = tieneSesionCompleta() ? 'completo' : 'publico';
+            const sep = rutaBase.includes('?') ? '&' : '?';
+            event.currentTarget.href = `${rutaBase}${sep}modo=${modo}`;
             return true;
         }
 
@@ -446,3 +449,4 @@
     </script>
 </body>
 </html>
+Mostrando index.html

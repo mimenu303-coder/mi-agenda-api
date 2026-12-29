@@ -1,0 +1,4 @@
+kivy
+plyer
+psycopg2-binary
+pillow
