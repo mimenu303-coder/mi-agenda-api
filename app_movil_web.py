@@ -9,6 +9,8 @@ from functools import wraps
 
 import psycopg2
 from flask import Flask, jsonify, render_template_string, request
+from flask import send_from_directory
+
 
 app = Flask(__name__)
 
@@ -50,7 +52,15 @@ def handle_db_errors(fn):
 
     return wrapper
 
+@app.route("/")
+def menu_alefdoor():
+    return send_from_directory(".", "index.html")
 
+
+@app.route("/bar-sap")
+def bar_sap():
+    return render_template_string(HTML_TEMPLATE)
+  
 def normalizar_imagen_src(valor):
     if not valor:
         return ""
