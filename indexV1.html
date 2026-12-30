@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#070605" />
+  <title>AlefDOOR | Portal BAR SAP</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    :root {
+      --bg-void: #070605;
+      --amber: #f59e0b;
+      --amber-bright: #fde68a;
+      --amber-deep: #b45309;
+      --glass: rgba(20, 16, 12, 0.72);
+      --glass-border: rgba(245, 158, 11, 0.34);
+      --text-main: #f8fafc;
+      --text-muted: #c7b9a5;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      background: var(--bg-void);
+      color: var(--text-main);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    .ambient-stage {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 65% 45% at 50% 0%, rgba(245, 158, 11, 0.24), transparent 70%),
+        radial-gradient(circle at 15% 80%, rgba(217, 119, 6, 0.16), transparent 55%),
+        radial-gradient(circle at 85% 75%, rgba(253, 230, 138, 0.1), transparent 50%);
+      animation: pulseGlow 9s ease-in-out infinite alternate;
+    }
+
+    @keyframes pulseGlow {
+      0% { filter: hue-rotate(0deg) brightness(0.95); }
+      100% { filter: hue-rotate(8deg) brightness(1.08); }
+    }
+
+    .grid-overlay {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0.14;
+      background-image: linear-gradient(rgba(245, 158, 11, 0.22) 1px, transparent 1px),
+                        linear-gradient(90deg, rgba(245, 158, 11, 0.22) 1px, transparent 1px);
+      background-size: 46px 46px;
+      mask-image: radial-gradient(circle at 50% 35%, black 15%, transparent 78%);
+    }
+
+    .shell {
+      position: relative; z-index: 1;
+      max-width: 1120px; margin: 0 auto; padding: 1.4rem 1.25rem 2.2rem;
+      min-height: 100vh; display: flex; flex-direction: column; justify-content: space-between; gap: 2rem;
+    }
+
+    .topbar {
+      display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;
+      padding: 0.85rem 1.35rem; border-radius: 999px;
+      background: rgba(14, 11, 9, 0.78); backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .brand { display: flex; align-items: baseline; gap: 0.35rem; }
+    .brand-alef { font-family: 'Playfair Display', serif; font-style: italic; font-size: 1.65rem; color: var(--amber-bright); }
+    .brand-door { font-weight: 800; letter-spacing: 0.18em; font-size: 1.05rem; }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 0.45rem;
+      padding: 0.38rem 0.9rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+      color: var(--amber-bright); background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+    }
+
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 10px #22c55e; }
+
+    .hero { text-align: center; padding: 1rem 0 0.5rem; }
+    .eyebrow {
+      display: inline-block; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.2em;
+      text-transform: uppercase; color: var(--amber); margin-bottom: 0.7rem;
+    }
+
+    .hero h1 {
+      font-family: 'Playfair Display', serif;
+      font-size: clamp(2.3rem, 5.5vw, 4rem); line-height: 1.06; margin-bottom: 0.85rem;
+      background: linear-gradient(135deg, #ffffff 25%, var(--amber-bright) 62%, var(--amber) 100%);
+      background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 6px 24px rgba(245, 158, 11, 0.22));
+    }
+
+    .hero p { color: var(--text-muted); max-width: 640px; margin: 0 auto; line-height: 1.65; font-size: 1rem; }
+
+    .showcase {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1.5rem; align-items: stretch;
+    }
+
+    .card {
+      position: relative; overflow: hidden; border-radius: 26px; padding: 2rem;
+      background: linear-gradient(160deg, rgba(28, 22, 16, 0.86), rgba(12, 10, 8, 0.92));
+      border: 1px solid var(--glass-border); backdrop-filter: blur(22px);
+      box-shadow: 0 22px 55px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(253, 230, 138, 0.22);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 1.5rem;
+      transition: transform 0.25s ease, border-color 0.25s ease;
+    }
+
+    .card:hover { transform: translateY(-4px); border-color: rgba(253, 230, 138, 0.65); }
+
+    .card::before {
+      content: ""; position: absolute; top: -110px; right: -110px; width: 240px; height: 240px;
+      background: radial-gradient(circle, rgba(245, 158, 11, 0.22), transparent 70%); pointer-events: none;
+    }
+
+    .card-top { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
+    .badge-neon {
+      font-size: 0.72rem; font-weight: 800; letter-spacing: 0.1em; color: #070605;
+      background: linear-gradient(135deg, var(--amber-bright), var(--amber));
+      padding: 0.32rem 0.75rem; border-radius: 999px;
+    }
+
+    .card h2 { font-family: 'Playfair Display', serif; font-size: 1.85rem; margin: 0.35rem 0 0.45rem; color: var(--amber-bright); }
+    .card p { color: var(--text-muted); line-height: 1.6; font-size: 0.94rem; }
+
+    .actions { display: flex; flex-direction: column; gap: 0.75rem; }
+
+    .btn-action {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0.95rem 1.15rem; border-radius: 15px; text-decoration: none;
+      font-weight: 700; font-size: 0.95rem; transition: all 0.2s ease;
+      border: 1px solid rgba(245, 158, 11, 0.42);
+      background: rgba(245, 158, 11, 0.12); color: var(--amber-bright);
+    }
+
+    .btn-action.primary {
+      background: linear-gradient(135deg, var(--amber-bright), var(--amber) 55%, var(--amber-deep));
+      color: #070605; border-color: transparent;
+      box-shadow: 0 10px 26px rgba(245, 158, 11, 0.32);
+    }
+
+    .btn-action:hover { transform: translateX(3px); filter: brightness(1.06); }
+
+    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; }
+    .metric {
+      background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.22);
+      border-radius: 16px; padding: 0.9rem; text-align: center;
+    }
+    .metric strong { display: block; font-size: 1.15rem; color: var(--amber-bright); }
+    .metric span { font-size: 0.75rem; color: var(--text-muted); }
+
+    footer { text-align: center; font-size: 0.82rem; color: var(--text-muted); }
+  </style>
+</head>
+<body>
+  <div class="ambient-stage"></div>
+  <div class="grid-overlay"></div>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-alef">Alef</span>
+        <span class="brand-door">DOOR</span>
+      </div>
+      <div class="pill">
+        <span class="dot"></span>
+        <span>Neon PostgreSQL Conectado</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="eyebrow">Barbería · Spa · Peluquería</div>
+        <h1>BAR SAP Experience</h1>
+        <p>Portal Dark-Amber Glass conectado en tiempo real a tu base de datos Neon. Consulta estilos, gestiona la agenda por hora o empleado y registra clientes al instante.</p>
+      </section>
+
+      <section class="showcase">
+        <article class="card">
+          <div>
+            <div class="card-top">
+              <span class="badge-neon">APP MÓVIL</span>
+              <i data-lucide="sparkles" style="color:var(--amber-bright);"></i>
+            </div>
+            <h2>BAR SAP</h2>
+            <p>Acceso directo a todas las funciones operativas: registro emergente, carrusel de revista (frente, perfil y atrás), control de atendidas y edición de citas.</p>
+          </div>
+
+          <div class="actions">
+            <a class="btn-action primary" href="/bar-sap?modo=publico">
+              <span>Abrir BAR SAP Completo</span>
+              <i data-lucide="arrow-up-right" style="width:18px;"></i>
+            </a>
+            <a class="btn-action" href="/bar-sap?modo=publico&vista=agenda">
+              <span>Informe de Agenda (08:00 – 20:00)</span>
+              <i data-lucide="calendar-clock" style="width:18px;"></i>
+            </a>
+            <a class="btn-action" href="/bar-sap?modo=publico&vista=galeria">
+              <span>Galería / Revista Interactiva</span>
+              <i data-lucide="images" style="width:18px;"></i>
+            </a>
+          </div>
+        </article>
+
+        <article class="card">
+          <div>
+            <div class="card-top">
+              <span class="badge-neon">OPERACIÓN</span>
+              <i data-lucide="shield-check" style="color:var(--amber-bright);"></i>
+            </div>
+            <h2>Reglas Activas</h2>
+            <p>Validaciones en servidor para evitar choques de horarios por empleado o cliente, límite diario y recálculo automático de totales y propinas.</p>
+          </div>
+
+          <div class="metrics">
+            <div class="metric"><strong>08–20h</strong><span>Franja</span></div>
+            <div class="metric"><strong>Máx. 3</strong><span>Por día</span></div>
+            <div class="metric"><strong>3 Vistas</strong><span>Galería</span></div>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <footer>AlefDOOR &copy; 2026 — BAR SAP Dark-Amber Glass</footer>
+  </div>
+
+  <script>
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      window.lucide.createIcons();
+    }
+  </script>
+</body>
+</html>
