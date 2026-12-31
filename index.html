@@ -1,74 +1,94 @@
+index.html
+100 %
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BAR SAP — PUMA</title>
+  <title>BAR SAP — Portal</title>
   <style>
     body {
       margin: 0;
       min-height: 100vh;
       display: grid;
       place-items: center;
-      background: #0e0b09;
+      background: radial-gradient(circle at top, #1b130b 0%, #070605 65%);
       color: #f8fafc;
       font-family: system-ui, -apple-system, sans-serif;
     }
     .ventana {
-      width: min(92vw, 420px);
+      width: min(92vw, 440px);
       background: #16120e;
       border: 1px solid rgba(245, 158, 11, 0.45);
-      border-radius: 16px;
-      padding: 24px;
+      border-radius: 18px;
+      padding: 26px 22px;
       text-align: center;
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.6);
     }
-    h1 { margin: 0 0 8px; color: #fde68a; font-size: 24px; }
-    p { margin: 0 0 20px; color: #c7b9a5; font-size: 14px; }
+    h1 { margin: 0 0 6px; color: #fde68a; font-size: 26px; letter-spacing: 0.5px; }
+    p { margin: 0 0 20px; color: #c7b9a5; font-size: 13px; line-height: 1.4; }
+    .menu-stack { display: flex; flex-direction: column; gap: 12px; }
     .btn {
       display: block;
       width: 100%;
-      padding: 14px;
+      box-sizing: border-box;
+      padding: 14px 16px;
       border-radius: 12px;
       background: #f59e0b;
       color: #070605;
       font-weight: 800;
       text-decoration: none;
-      border: none;
+      border: 1px solid #f59e0b;
       cursor: pointer;
       font-size: 15px;
+      transition: transform 0.08s ease;
+    }
+    .btn:active { transform: scale(0.985); }
+    .btn-mantenimiento {
+      background: #241d16;
+      color: #fde68a;
+      border: 1px solid rgba(245, 158, 11, 0.55);
     }
     .estado {
-      margin-top: 14px;
+      margin-top: 16px;
       font-size: 12px;
       color: #948777;
     }
+    .estado.ok { color: #22c55e; }
   </style>
 </head>
 <body>
   <div class="ventana">
     <h1>✂ BAR SAP</h1>
-    <p>Ventana de inicio conectada al servidor Python (<code>nuevo.py</code>) y Neon.</p>
+    <p>Portal principal conectado a <code>nuevo.py</code>, <code>mantenimiento.py</code> y Neon PostgreSQL.</p>
 
-    <!-- Conecta directamente con la ruta /menu servida por nuevo.py -->
-    <a class="btn" href="/menu">Abrir Menú y Opción 1 (Registrarse)</a>
+    <div class="menu-stack">
+      <!-- Conecta con la pantalla del menú (Opciones 1, 2 y 3) -->
+      <a class="btn" href="/menu">📋 Abrir Menú Principal (Agenda y Galería)</a>
 
-    <div id="estado-servidor" class="estado">Comprobando conexión con nuevo.py...</div>
+      <!-- Nueva opción: abre mantenimiento.py (protegido con usuario y clave en Neon) -->
+      <a class="btn btn-mantenimiento" href="/mantenimiento">🛠 Mantenimiento del Sistema (Admin)</a>
+    </div>
+
+    <div id="estado-servidor" class="estado">Comprobando conexión con el servidor...</div>
   </div>
 
   <script>
-    // Verifica si nuevo.py está respondiendo en Render o en local
+    // Verifica que el servidor Python y la base de datos Neon estén respondiendo
     fetch("/api/salud")
       .then((r) => r.json())
       .then((data) => {
         const el = document.getElementById("estado-servidor");
-        el.textContent = data.ok
-          ? "● Conectado a nuevo.py (" + data.motor_bd + ")"
-          : "○ Servidor sin respuesta de BD";
+        if (data.ok) {
+          el.textContent = "● Conectado a " + data.motor_bd;
+          el.classList.add("ok");
+        } else {
+          el.textContent = "○ Servidor sin respuesta de BD";
+        }
       })
       .catch(() => {
         document.getElementById("estado-servidor").textContent =
-          "○ No se pudo contactar con nuevo.py";
+          "○ No se pudo contactar con el servidor";
       });
   </script>
 </body>
