@@ -74,13 +74,17 @@ MENU_HTML = """
     *{box-sizing:border-box}
     body{margin:0;padding:18px;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,sans-serif}
     .caja{max-width:480px;margin:0 auto;background:var(--card);border:1px solid var(--acc);border-radius:16px;padding:18px}
-    h2{margin:0 0 12px;color:var(--bri)}
+    .top-hdr{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+    h2{margin:0;color:var(--bri);font-size:20px}
+    .btn-reg-top{padding:8px 12px;border-radius:10px;border:none;background:var(--acc);color:#070605;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap}
     .tabs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:14px}
     .tab{padding:10px 8px;border-radius:10px;border:1px solid var(--bd);background:var(--card2);color:var(--bri);font-weight:800;font-size:12px;cursor:pointer}
     .tab.active{background:var(--acc);color:#070605}
     .tab:disabled{opacity:.45;cursor:not-allowed}
     .panel{display:none}.panel.active{display:block}
     label{display:block;font-size:12px;color:var(--mut);margin-top:10px;font-weight:700}
+    .lbl-row{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
+    .lbl-row label{margin-top:0}
     input,select{width:100%;padding:9px 10px;margin-top:4px;border-radius:9px;border:1px solid var(--bd);background:var(--card2);color:var(--fg)}
     .btn{width:100%;margin-top:12px;padding:11px;border-radius:10px;border:none;background:var(--acc);color:#070605;font-weight:800;cursor:pointer}
     .btn.sec{background:var(--acc2);color:#fff}.btn.dark{background:var(--card2);color:var(--bri);border:1px solid var(--bd)}.btn.red{background:var(--err);color:#fff}
@@ -99,17 +103,21 @@ MENU_HTML = """
     .modal.open{display:flex}
     .mcard{width:100%;max-width:410px;background:var(--card);border:1px solid var(--acc);border-radius:15px;padding:16px}
     .row2{display:flex;gap:8px;margin-top:12px}.row2 .btn{margin-top:0}
-    #msg{margin-top:10px;font-size:13px;color:#86efac;white-space:pre-wrap}
+    #msg,#msg-modal{margin-top:10px;font-size:13px;color:#86efac;white-space:pre-wrap}
     a{color:var(--bri);display:inline-block;margin-top:14px;font-size:13px}
   </style>
 </head>
 <body>
   <div class="caja">
-    <h2>Menú BAR SAP</h2>
+    <div class="top-hdr">
+      <h2>Menú BAR SAP</h2>
+      <button class="btn-reg-top" type="button" onclick="abrirModalRegistro()">+ Registrar Cliente</button>
+    </div>
+
     <div class="tabs">
-      <button id="t1" class="tab" onclick="verTab('reg')">1. Registrarse</button>
-      <button id="t2" class="tab active" onclick="verTab('agenda')">2. Informe Agenda</button>
-      <button class="tab" disabled>3. Galería</button>
+      <button id="t1" class="tab" type="button" onclick="verTab('reg')">1. Registrarse</button>
+      <button id="t2" class="tab active" type="button" onclick="verTab('agenda')">2. Informe Agenda</button>
+      <button class="tab" type="button" disabled>3. Galería</button>
     </div>
 
     <div id="p-reg" class="panel">
@@ -126,9 +134,9 @@ MENU_HTML = """
     <div id="p-agenda" class="panel active">
       <div class="bar">
         <select id="inf-fecha" onchange="cargarAgenda()"></select>
-        <button id="btn-orden" class="chip" onclick="toggleOrden()">HORA</button>
-        <button id="btn-at" class="chip" onclick="toggleAtendidas()">TODAS</button>
-        <button id="btn-pr" class="chip on" onclick="togglePrecios()">$</button>
+        <button id="btn-orden" class="chip" type="button" onclick="toggleOrden()">HORA</button>
+        <button id="btn-at" class="chip" type="button" onclick="toggleAtendidas()">TODAS</button>
+        <button id="btn-pr" class="chip on" type="button" onclick="togglePrecios()">$</button>
       </div>
       <div id="agenda-lista" class="lista"></div>
       <div id="agenda-resumen" class="resumen">Cargando...</div>
@@ -137,16 +145,38 @@ MENU_HTML = """
     <a href="/">← Volver a index.html</a>
   </div>
 
+  <!-- Modal Registro Rápido (desde botón superior o desde Agendar) -->
+  <div id="m-reg" class="modal" style="z-index:70" onclick="if(event.target===this)cerrar('m-reg')">
+    <div class="mcard">
+      <h3 style="margin:0 0 8px;color:var(--bri)">📝 Registro de Nuevo Cliente</h3>
+      <form id="form-registro-modal">
+        <label>Celular * <input id="m-celular" required placeholder="0414-0000000" /></label>
+        <label>Alias <input id="m-alias" placeholder="Opcional" /></label>
+        <label>Nombre y Apellido * <input id="m-nombre" required placeholder="Ana Gómez" /></label>
+        <label>Cumpleaños <input id="m-cumple" placeholder="15 de Mayo" /></label>
+        <div class="row2">
+          <button class="btn" type="submit">Guardar Cliente</button>
+          <button class="btn dark" type="button" onclick="cerrar('m-reg')">Cancelar</button>
+        </div>
+      </form>
+      <div id="msg-modal"></div>
+    </div>
+  </div>
+
   <!-- Modal Agendar -->
   <div id="m-ag" class="modal" onclick="if(event.target===this)cerrar('m-ag')">
     <div class="mcard">
       <h3 id="ag-tit" style="margin:0 0 8px;color:var(--bri)">Agendar Cita</h3>
-      <label>Cliente * <select id="ag-cli"></select></label>
+      <div class="lbl-row">
+        <label>Cliente *</label>
+        <button class="chip" type="button" onclick="abrirModalRegistro()">+ Nuevo cliente</button>
+      </div>
+      <select id="ag-cli"></select>
       <label>Área <select id="ag-area" onchange="cargarServArea()"></select></label>
       <label>Servicio * <select id="ag-serv"></select></label>
       <div class="row2">
-        <button class="btn" onclick="guardarCita()">Confirmar</button>
-        <button class="btn dark" onclick="cerrar('m-ag')">Cancelar</button>
+        <button class="btn" type="button" onclick="guardarCita()">Confirmar</button>
+        <button class="btn dark" type="button" onclick="cerrar('m-ag')">Cancelar</button>
       </div>
     </div>
   </div>
@@ -162,9 +192,9 @@ MENU_HTML = """
       <label>Precio ($) <input id="ed-precio" type="number" step="0.01" /></label>
       <label><input id="ed-at" type="checkbox" style="width:auto" /> Marcar como ATENDIDA</label>
       <div class="row2">
-        <button class="btn" onclick="guardarEdicion()">Guardar</button>
-        <button class="btn red" onclick="borrarCita()">Eliminar</button>
-        <button class="btn dark" onclick="cerrar('m-ed')">Cerrar</button>
+        <button class="btn" type="button" onclick="guardarEdicion()">Guardar</button>
+        <button class="btn red" type="button" onclick="borrarCita()">Eliminar</button>
+        <button class="btn dark" type="button" onclick="cerrar('m-ed')">Cerrar</button>
       </div>
     </div>
   </div>
@@ -173,6 +203,13 @@ MENU_HTML = """
     const st = { orden: "HORA", soloAt: false, precios: true, agFecha: "", agHora: "", edId: null, servCache: [] };
     const cerrar = (id) => document.getElementById(id).classList.remove("open");
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+
+    function abrirModalRegistro() {
+      document.getElementById("msg-modal").textContent = "";
+      document.getElementById("form-registro-modal").reset();
+      document.getElementById("m-reg").classList.add("open");
+      setTimeout(() => document.getElementById("m-celular").focus(), 60);
+    }
 
     function verTab(t) {
       document.getElementById("t1").classList.toggle("active", t === "reg");
@@ -216,7 +253,7 @@ MENU_HTML = """
             cs.forEach(c => {
               const ok = c.atendido === "SI";
               html += `<div class="cita ${ok ? "ok" : ""}" onclick="abrirEditar(${c.id_ser_agen})">
-                <button class="chk" onclick="event.stopPropagation();toggleAt(${c.id_ser_agen})">${ok ? "☑" : "☐"}</button>
+                <button class="chk" type="button" onclick="event.stopPropagation();toggleAt(${c.id_ser_agen})">${ok ? "☑" : "☐"}</button>
                 <div style="flex:1"><strong>${esc(c.hora)} · ${esc(c.nom_servicio)}</strong><br><small>👤 ${esc(c.cliente)} · ✂ ${esc(c.empleado)}</small></div>
                 <strong>${fp(c.precio)}</strong>
               </div>`;
@@ -234,7 +271,7 @@ MENU_HTML = """
           porEmp[emp].forEach(c => {
             const ok = c.atendido === "SI";
             html += `<div class="cita ${ok ? "ok" : ""}" onclick="abrirEditar(${c.id_ser_agen})">
-              <button class="chk" onclick="event.stopPropagation();toggleAt(${c.id_ser_agen})">${ok ? "☑" : "☐"}</button>
+              <button class="chk" type="button" onclick="event.stopPropagation();toggleAt(${c.id_ser_agen})">${ok ? "☑" : "☐"}</button>
               <div style="flex:1"><strong>${esc(c.hora)} · ${esc(c.nom_servicio)}</strong><br><small>👤 ${esc(c.cliente)}</small></div>
               <strong>${fp(c.precio)}</strong>
             </div>`;
@@ -256,11 +293,17 @@ MENU_HTML = """
       cargarAgenda();
     }
 
+    async function recargarClientesSelect(selId = null) {
+      const d = await (await fetch("/api/catalogos-agenda")).json();
+      const sel = document.getElementById("ag-cli");
+      sel.innerHTML = (d.clientes || []).map(c => `<option value="${c.id_cliente}" ${selId && Number(c.id_cliente) === Number(selId) ? "selected" : ""}>${esc(c.label)}</option>`).join("");
+      return d;
+    }
+
     async function abrirAgendar(fecha, hora) {
       st.agFecha = fecha; st.agHora = hora;
       document.getElementById("ag-tit").textContent = `Agendar · ${fecha} ${hora}`;
-      const d = await (await fetch("/api/catalogos-agenda")).json();
-      document.getElementById("ag-cli").innerHTML = (d.clientes || []).map(c => `<option value="${c.id_cliente}">${esc(c.label)}</option>`).join("");
+      const d = await recargarClientesSelect();
       document.getElementById("ag-area").innerHTML = '<option value="">-- Área --</option>' + (d.areas || []).map(a => `<option value="${a.id_area}">${esc(a.label)}</option>`).join("");
       document.getElementById("ag-serv").innerHTML = "";
       document.getElementById("m-ag").classList.add("open");
@@ -329,17 +372,48 @@ MENU_HTML = """
       cerrar("m-ed"); cargarAgenda();
     }
 
+    async function enviarRegistro(payload, msgEl, formEl, esModal = false) {
+      const d = await (await fetch("/api/clientes", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload) })).json();
+      msgEl.textContent = d.ok ? `Cliente creado #${d.cliente.id}: ${d.cliente.nombre}` : `Error: ${d.error}`;
+      if (d.ok) {
+        formEl.reset();
+        if (esModal) {
+          if (document.getElementById("m-ag").classList.contains("open")) {
+            await recargarClientesSelect(d.cliente.id);
+          }
+          setTimeout(() => cerrar("m-reg"), 700);
+        }
+      }
+    }
+
     document.getElementById("form-registro").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const payload = {
-        celular: document.getElementById("celular").value.trim(),
-        alias: document.getElementById("alias").value.trim(),
-        nombre: document.getElementById("nombre").value.trim(),
-        cumple: document.getElementById("cumple").value.trim(),
-      };
-      const d = await (await fetch("/api/clientes", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload) })).json();
-      document.getElementById("msg").textContent = d.ok ? `Cliente creado #${d.cliente.id}: ${d.cliente.nombre}` : `Error: ${d.error}`;
-      if (d.ok) e.target.reset();
+      await enviarRegistro(
+        {
+          celular: document.getElementById("celular").value.trim(),
+          alias: document.getElementById("alias").value.trim(),
+          nombre: document.getElementById("nombre").value.trim(),
+          cumple: document.getElementById("cumple").value.trim(),
+        },
+        document.getElementById("msg"),
+        e.target,
+        false
+      );
+    });
+
+    document.getElementById("form-registro-modal").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await enviarRegistro(
+        {
+          celular: document.getElementById("m-celular").value.trim(),
+          alias: document.getElementById("m-alias").value.trim(),
+          nombre: document.getElementById("m-nombre").value.trim(),
+          cumple: document.getElementById("m-cumple").value.trim(),
+        },
+        document.getElementById("msg-modal"),
+        e.target,
+        true
+      );
     });
 
     initFechas();
