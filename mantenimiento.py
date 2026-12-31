@@ -150,9 +150,27 @@ th{color:var(--bright);background:#201811}
 .login-box{max-width:360px;margin:30px auto}
 .badge-si{color:var(--ok);font-weight:800}
 .badge-no{color:#f87171;font-weight:800}
+
+.busy-overlay{position:fixed;inset:0;background:rgba(7,6,5,.76);display:none;align-items:center;justify-content:center;z-index:200;backdrop-filter:blur(2px)}
+.busy-overlay.open{display:flex}
+.busy-box{background:#16120e;border:2px solid #f59e0b;border-radius:16px;padding:20px 24px;text-align:center;min-width:250px;max-width:85vw}
+.busy-spinner{width:38px;height:38px;border:4px solid rgba(245,158,11,.25);border-top-color:#fde68a;border-radius:50%;margin:0 auto 10px;animation:busySpin .8s linear infinite}
+.busy-title{font-size:14px;font-weight:800;color:#fde68a}
+.busy-sub{font-size:11px;color:#c7b9a5;margin-top:4px}
+@keyframes busySpin{to{transform:rotate(360deg)}}
+
 </style>
 </head>
 <body>
+
+<div id="busy-overlay" class="busy-overlay" aria-live="polite">
+  <div class="busy-box">
+    <div class="busy-spinner"></div>
+    <div id="busy-title" class="busy-title">En proceso...</div>
+    <div id="busy-sub" class="busy-sub">Trabajando con Neon PostgreSQL</div>
+  </div>
+</div>
+
 <div class="wrap">
   <div class="hdr">
     <div>
@@ -283,6 +301,33 @@ th{color:var(--bright);background:#201811}
 
 <script>
 const $ = (id) => document.getElementById(id);
+
+let _busyCount = 0;
+function setOcupado(activo, mensaje = "En proceso...", detalle = "Trabajando con Neon PostgreSQL") {
+  const el = document.getElementById("busy-overlay");
+  if (!el) return;
+  if (activo) {
+    _busyCount++;
+    document.getElementById("busy-title").textContent = mensaje;
+    document.getElementById("busy-sub").textContent = detalle;
+    el.classList.add("open");
+  } else {
+    _busyCount = Math.max(0, _busyCount - 1);
+    if (_busyCount === 0) el.classList.remove("open");
+  }
+}
+async function apiConAviso(url, opts = {}, mensaje = "En proceso...", detalle = "Conectando con el servidor...") {
+  setOcupado(true, mensaje, detalle);
+  try {
+    const r = await fetch(url, opts);
+    const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || "Error en la operación");
+    return d;
+  } finally {
+    setOcupado(false);
+  }
+}
+
 const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
 async function api(url, opts = {}) {
@@ -302,11 +347,11 @@ function abrirTab(nombre, btn) {
 async function iniciarSesion() {
   $('login-msg').textContent = 'Verificando...';
   try {
-    await api('/api/admin/login', {
+    await apiConAviso('/api/admin/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ usuario: $('login-usuario').value.trim(), clave: $('login-clave').value })
-    });
+    }, 'Verificando credenciales...', 'Autenticando en Neon');
     $('vista-login').style.display = 'none';
     $('vista-admin').style.display = 'block';
     $('btn-logout').style.display = 'inline-block';
@@ -320,12 +365,12 @@ async function iniciarSesion() {
 }
 
 async function cerrarSesion() {
-  await api('/api/admin/logout', { method: 'POST' });
+  await apiConAviso('/api/admin/logout', { method: 'POST' }, 'Cerrando sesión...', 'Limpiando acceso admin');
   location.reload();
 }
 
 async function cargarTodo() {
-  const d = await api('/api/admin/resumen');
+  const d = await apiConAviso('/api/admin/resumen', {}, 'Cargando datos...', 'Leyendo empleados, áreas y servicios');
   // Empleados
   $('tbody-emp').innerHTML = d.empleados.map(e => `
     <tr>
@@ -374,8 +419,8 @@ async function guardarEmpleado() {
   const body = JSON.stringify({ nombres: $('emp-nombres').value.trim(), apellidos: $('emp-apellidos').value.trim() });
   try {
     const d = id
-      ? await api(`/api/admin/empleados/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body })
-      : await api('/api/admin/empleados', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      ? await apiConAviso(`/api/admin/empleados/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }, 'Actualizando empleado...', 'Guardando cambios en Neon')
+      : await apiConAviso('/api/admin/empleados', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }, 'Guardando empleado...', 'Registrando en Neon');
     $('emp-msg').textContent = d.message;
     limpiarFormEmpleado(); await cargarTodo();
   } catch (e) { $('emp-msg').textContent = e.message; }
@@ -383,56 +428,56 @@ async function guardarEmpleado() {
 async function eliminarEmpleado(id) {
   if (!confirm('¿Eliminar empleado? Si tiene citas agendadas se bloqueará para proteger el historial.')) return;
   try {
-    const d = await api(`/api/admin/empleados/${id}`, { method: 'DELETE' });
+    const d = await apiConAviso(`/api/admin/empleados/${id}`, { method: 'DELETE' }, 'Eliminando empleado...', 'Verificando relaciones en Neon');
     $('emp-msg').textContent = d.message; await cargarTodo();
   } catch (e) { $('emp-msg').textContent = e.message; }
 }
 
 async function guardarArea() {
   try {
-    const d = await api('/api/admin/areas', {
+    const d = await apiConAviso('/api/admin/areas', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ nom_area: $('area-nom').value.trim(), nom_departamento: $('area-dep').value.trim() })
-    });
+    }, 'Creando área...', 'Guardando en Neon');
     $('area-msg').textContent = d.message; $('area-nom').value = ''; $('area-dep').value = ''; await cargarTodo();
   } catch (e) { $('area-msg').textContent = e.message; }
 }
 
 async function guardarServicio() {
   try {
-    const d = await api('/api/admin/servicios', {
+    const d = await apiConAviso('/api/admin/servicios', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         id_area: Number($('srv-area').value), nom_servicio: $('srv-nom').value.trim(),
         estilo: $('srv-estilo').value.trim(), precio: Number($('srv-precio').value)
       })
-    });
+    }, 'Guardando servicio...', 'Registrando en Neon');
     $('srv-msg').textContent = d.message; $('srv-nom').value = ''; $('srv-estilo').value = ''; $('srv-precio').value = ''; await cargarTodo();
   } catch (e) { $('srv-msg').textContent = e.message; }
 }
 async function eliminarServicio(id) {
   if (!confirm('¿Eliminar servicio?')) return;
   try {
-    const d = await api(`/api/admin/servicios/${id}`, { method: 'DELETE' });
+    const d = await apiConAviso(`/api/admin/servicios/${id}`, { method: 'DELETE' }, 'Eliminando servicio...', 'Verificando citas y fotos');
     $('srv-msg').textContent = d.message; await cargarTodo();
   } catch (e) { $('srv-msg').textContent = e.message; }
 }
 
 async function guardarAsignacion() {
   try {
-    const d = await api('/api/admin/asignaciones', {
+    const d = await apiConAviso('/api/admin/asignaciones', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id_empleado: Number($('asig-emp').value), id_servicio: Number($('asig-srv').value) })
-    });
+    }, 'Asignando servicio...', 'Actualizando empleado_servicio');
     $('asig-msg').textContent = d.message; await cargarTodo();
   } catch (e) { $('asig-msg').textContent = e.message; }
 }
 async function toggleAsignacion(ie, isv) {
   try {
-    await api('/api/admin/asignaciones/toggle', {
+    await apiConAviso('/api/admin/asignaciones/toggle', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id_empleado: ie, id_servicio: isv })
-    });
+    }, 'Actualizando estado...', 'Cambiando disponibilidad');
     await cargarTodo();
   } catch (e) { $('asig-msg').textContent = e.message; }
 }
@@ -447,18 +492,20 @@ function leerArchivoBase64(input) {
   });
 }
 async function subirFotoGaleria() {
+  setOcupado(true, 'Leyendo imágenes...', 'Preparando archivos para envío');
   const frente = await leerArchivoBase64($('foto-frente'));
-  if (!frente) { $('foto-msg').textContent = 'Debes seleccionar al menos la foto de frente.'; return; }
   const lado = await leerArchivoBase64($('foto-lado'));
   const atras = await leerArchivoBase64($('foto-atras'));
+  setOcupado(false);
+  if (!frente) { $('foto-msg').textContent = 'Debes seleccionar al menos la foto de frente.'; return; }
   try {
-    const d = await api('/api/admin/galeria', {
+    const d = await apiConAviso('/api/admin/galeria', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         id_servicio: Number($('foto-srv').value), descripcion: $('foto-desc').value.trim(),
         doc_frente: frente, doc_lado: lado, doc_atras: atras
       })
-    });
+    }, 'Subiendo fotos...', 'Guardando galería en Neon PostgreSQL');
     $('foto-msg').textContent = d.message;
     $('foto-desc').value = ''; $('foto-frente').value = ''; $('foto-lado').value = ''; $('foto-atras').value = '';
   } catch (e) { $('foto-msg').textContent = e.message; }
@@ -467,7 +514,7 @@ async function subirFotoGaleria() {
 async function cargarInforme(modo) {
   const desde = $('inf-desde').value, hasta = $('inf-hasta').value;
   try {
-    const d = await api(`/api/admin/informes?modo=${modo}&desde=${encodeURIComponent(desde)}&hasta=${encodeURIComponent(hasta)}`);
+    const d = await apiConAviso(`/api/admin/informes?modo=${modo}&desde=${encodeURIComponent(desde)}&hasta=${encodeURIComponent(hasta)}`, {}, 'Generando informe...', modo === 'EMPLEADO' ? 'Agrupando movimiento por empleado' : 'Ordenando movimiento por horas');
     $('inf-resumen').textContent = `Citas: ${d.total_citas} | Atendidas: ${d.total_atendidas} | Total: $${Number(d.total_monto).toFixed(2)}`;
     if (!d.rows.length) { $('inf-contenedor').innerHTML = '<p style="color:var(--muted)">Sin movimientos en ese rango.</p>'; return; }
     $('inf-contenedor').innerHTML = `<table>
