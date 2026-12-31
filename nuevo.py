@@ -110,7 +110,7 @@ MENU_HTML = r"""<!DOCTYPE html>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <meta name="theme-color" content="#070605" />
-<title>BARBERIA - SPA — EL PANTERA Menú Principal</title>
+<title>BARBERIA - SPA — PANTERA Menú Principal</title>
 <style>
 :root{
   --bg-main:#070605;--bg-surface:#0E0B09;--bg-card:#16120E;--bg-card-alt:#1E1813;--bg-input:#241D16;
@@ -335,7 +335,7 @@ function mostrarMenuPrincipal(){
   document.getElementById('view-container').innerHTML = `
     <div class="screen-header">
       <a class="btn-hdr" href="/" onclick="setOcupado(true,'Volviendo al portal...','Cargando index.html')">← Portal</a>
-      <div class="header-center"><h2 class="header-title">✂ BARBERIA SPA EL PANTERA · Menú</h2><p class="header-sub">Foco activo: Opción ${f}</p></div>
+      <div class="header-center"><h2 class="header-title">✂ BARBERIA SPA PANTERA · Menú</h2><p class="header-sub">Foco activo: Opción ${f}</p></div>
       <span class="btn-hdr accent">MENÚ</span>
     </div>
     <div class="menu-banner" style="margin-top:14px">
