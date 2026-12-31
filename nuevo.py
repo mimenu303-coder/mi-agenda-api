@@ -251,9 +251,28 @@ select,input[type="text"],input[type="date"]{background:var(--bg-input);color:va
 .btn-danger{background:var(--danger);color:#FFFFFF;border-color:var(--danger)}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--bg-card-alt);color:var(--accent-bright);border:1px solid var(--accent);padding:10px 16px;border-radius:12px;font-size:12px;font-weight:700;z-index:120;opacity:0;transition:all 0.25s ease;max-width:90%;text-align:center}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+.busy-overlay{position:fixed;inset:0;background:rgba(7,6,5,.76);display:none;align-items:center;justify-content:center;z-index:200;backdrop-filter:blur(2px)}
+  .busy-overlay.open{display:flex}
+  .busy-box{background:#16120e;border:2px solid #f59e0b;border-radius:16px;padding:20px 24px;text-align:center;min-width:250px;max-width:85vw}
+  .busy-spinner{width:38px;height:38px;border:4px solid rgba(245,158,11,.25);border-top-color:#fde68a;border-radius:50%;margin:0 auto 10px;animation:busySpin .8s linear infinite}
+  .busy-title{font-size:14px;font-weight:800;color:#fde68a}
+  .busy-sub{font-size:11px;color:#c7b9a5;margin-top:4px}
+  @keyframes busySpin{to{transform:rotate(360deg)}}
+
+
 </style>
 </head>
 <body>
+
+<div id="busy-overlay" class="busy-overlay" aria-live="polite">
+  <div class="busy-box">
+    <div class="busy-spinner"></div>
+    <div id="busy-title" class="busy-title">En proceso...</div>
+    <div id="busy-sub" class="busy-sub">Trabajando con Neon PostgreSQL</div>
+  </div>
+</div>
+
 <div class="app-shell">
   <div class="top-status">
     <div id="top-client-status" class="status-badge">● Invitado · Sin sesión activa</div>
@@ -330,6 +349,35 @@ select,input[type="text"],input[type="date"]{background:var(--bg-input);color:va
 
 <div id="toast" class="toast"></div>
 <script>
+
+let _busyCount = 0;
+
+  function setOcupado(activo, mensaje = "En proceso...", detalle = "Trabajando con Neon PostgreSQL") {
+    const el = document.getElementById("busy-overlay");
+    if (!el) return;
+    if (activo) {
+      _busyCount++;
+      document.getElementById("busy-title").textContent = mensaje;
+      document.getElementById("busy-sub").textContent = detalle;
+      el.classList.add("open");
+    } else {
+      _busyCount = Math.max(0, _busyCount - 1);
+      if (_busyCount === 0) el.classList.remove("open");
+    }
+  }
+
+  async function apiConAviso(url, opts = {}, mensaje = "En proceso...", detalle = "Conectando con el servidor...") {
+    setOcupado(true, mensaje, detalle);
+    try {
+      const r = await fetch(url, opts);
+      const d = await r.json();
+      if (!r.ok || d.ok === false) throw new Error(d.error || "Error en la operación");
+      return d;
+    } finally {
+      setOcupado(false);
+    }
+  }
+
 const state = {
   focoMenu: 2, clienteActual: null, ordenInforme: 'HORA', soloAtendidas: false,
   verPrecios: true, fechaInforme: '', galleryItems: [], galIdx: 0, viewIdx: 0,
