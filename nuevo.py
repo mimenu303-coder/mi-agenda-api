@@ -5,16 +5,16 @@ import psycopg2
 
 app = Flask(__name__)
 
-# Lee la cadena de conexión desde Render (Variables de Entorno).
+# Lee la cadena de conexión de Neon desde las variables de entorno de Render.
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 
 
 def normalizar_url_neon(url: str) -> str:
     """
     - FUNCION: normalizar_url_neon
-    - PROCESO: Elimina parámetros que algunos drivers rechazan (channel_binding)
-      y garantiza que exista sslmode=require para conectar por cifrado a Neon.
-    - RESULTADO: Devuelve una URL de conexión limpia lista para psycopg2.
+    - PROCESO: Limpia parámetros como channel_binding que algunos drivers rechazan
+      y garantiza que la URL de Neon incluya sslmode=require.
+    - RESULTADO: Devuelve una cadena de conexión PostgreSQL lista para usar.
     """
     limpia = (url or "").strip()
     for param in ("&channel_binding=require", "?channel_binding=require", "channel_binding=require"):
@@ -27,9 +27,9 @@ def normalizar_url_neon(url: str) -> str:
 def conectar_bd():
     """
     - FUNCION: conectar_bd
-    - PROCESO: Verifica que exista DATABASE_URL y abre una conexión SSL
-      hacia la base de datos PostgreSQL en Neon.
-    - RESULTADO: Devuelve un objeto de conexión listo para ejecutar SQL.
+    - PROCESO: Verifica que exista DATABASE_URL y abre una conexión cifrada (SSL)
+      hacia la base de datos Neon PostgreSQL.
+    - RESULTADO: Devuelve un objeto de conexión activo para ejecutar SQL.
     """
     url = normalizar_url_neon(DATABASE_URL)
     if not url:
@@ -37,387 +37,520 @@ def conectar_bd():
     return psycopg2.connect(url, sslmode="require", connect_timeout=10)
 
 
-def _empleado_ocupado(cur, id_emp: int, fecha: str, hora: str, excluir=None) -> bool:
+def normalizar_imagen_src(valor) -> str:
     """
-    - FUNCION: _empleado_ocupado
-    - PROCESO: Consulta en servicios_agendados si el empleado ya tiene una cita
-      en la misma fecha y hora (opcionalmente excluyendo una cita al editar).
-    - RESULTADO: Devuelve True si está ocupado o False si está libre.
+    - FUNCION: normalizar_imagen_src
+    - PROCESO: Revisa si el campo de imagen en la BD ya es una URL, un data URI
+      base64 crudo o un nombre de archivo local.
+    - RESULTADO: Devuelve una ruta o data URL válida para mostrar en <img>,
+      o cadena vacía si no hay imagen.
     """
-    if excluir is not None:
-        cur.execute(
-            """SELECT COUNT(*) FROM servicios_agendados sa
-               JOIN agenda a ON sa.id_agenda = a.id_agenda
-               WHERE sa.id_empleado = %s AND a.fecha_reserva = %s AND sa.hora = %s
-                 AND sa.id_ser_agen <> %s""",
-            (id_emp, fecha, hora, excluir),
-        )
-    else:
-        cur.execute(
-            """SELECT COUNT(*) FROM servicios_agendados sa
-               JOIN agenda a ON sa.id_agenda = a.id_agenda
-               WHERE sa.id_empleado = %s AND a.fecha_reserva = %s AND sa.hora = %s""",
-            (id_emp, fecha, hora),
-        )
-    return cur.fetchone()[0] > 0
+    if not valor:
+        return ""
+    texto = str(valor).strip()
+    if not texto:
+        return ""
+    if texto.lower().startswith("data:image") or texto.startswith(("http://", "https://", "/")):
+        return texto
+    if len(texto) > 140 and "/" not in texto and "\\" not in texto:
+        return f"data:image/jpeg;base64,{texto}"
+    return f"/static/{texto.lstrip('./')}"
 
 
-MENU_HTML = """
-<!DOCTYPE html>
+MENU_HTML = """<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BAR SAP — Menú</title>
+  <title>BAR SAP — Menú Principal</title>
   <style>
-    :root{--bg:#0e0b09;--card:#16120e;--card2:#241d16;--fg:#f8fafc;--mut:#c7b9a5;--acc:#f59e0b;--acc2:#d97706;--bri:#fde68a;--ok:#22c55e;--err:#dc2626;--bd:rgba(245,158,11,.35)}
-    *{box-sizing:border-box}
-    body{margin:0;padding:18px;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,sans-serif}
-    .caja{max-width:480px;margin:0 auto;background:var(--card);border:1px solid var(--acc);border-radius:16px;padding:18px}
-    .top-hdr{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
-    h2{margin:0;color:var(--bri);font-size:20px}
-    .btn-reg-top{padding:8px 12px;border-radius:10px;border:none;background:var(--acc);color:#070605;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap}
-    .tabs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:14px}
-    .tab{padding:10px 8px;border-radius:10px;border:1px solid var(--bd);background:var(--card2);color:var(--bri);font-weight:800;font-size:12px;cursor:pointer}
-    .tab.active{background:var(--acc);color:#070605}
-    .tab:disabled{opacity:.45;cursor:not-allowed}
-    .panel{display:none}.panel.active{display:block}
-    label{display:block;font-size:12px;color:var(--mut);margin-top:10px;font-weight:700}
-    .lbl-row{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
-    .lbl-row label{margin-top:0}
-    input,select{width:100%;padding:9px 10px;margin-top:4px;border-radius:9px;border:1px solid var(--bd);background:var(--card2);color:var(--fg)}
-    .btn{width:100%;margin-top:12px;padding:11px;border-radius:10px;border:none;background:var(--acc);color:#070605;font-weight:800;cursor:pointer}
-    .btn.sec{background:var(--acc2);color:#fff}.btn.dark{background:var(--card2);color:var(--bri);border:1px solid var(--bd)}.btn.red{background:var(--err);color:#fff}
-    .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
-    .bar select,.bar input[type="date"]{width:auto;margin:0;flex:1;min-width:120px}
-    .chip{padding:7px 10px;border-radius:9px;border:1px solid var(--bd);background:var(--card2);color:var(--bri);font-size:12px;font-weight:700;cursor:pointer}
-    .chip.on{background:var(--acc);color:#070605}
-    .lista{display:flex;flex-direction:column;gap:8px}
-    .cita{background:#3b2808;color:var(--bri);border-radius:11px;padding:10px;display:flex;gap:10px;align-items:center;cursor:pointer}
-    .cita.ok{background:#143622;color:#86efac}
-    .chk{width:32px;height:32px;border-radius:8px;border:1px solid currentColor;background:rgba(0,0,0,.25);color:inherit;font-size:17px;cursor:pointer;flex-shrink:0}
-    .libre{background:var(--card2);color:var(--mut);border:1px dashed var(--bd);border-radius:10px;padding:9px 12px;display:flex;justify-content:space-between;font-size:12px;cursor:pointer}
-    .grp{background:#2a1f12;color:var(--bri);padding:7px 10px;border-radius:9px;font-size:12px;font-weight:800;margin-top:4px}
-    .resumen{margin-top:12px;padding:10px 12px;border-radius:11px;background:var(--card2);border:1px solid var(--bd);font-size:13px;font-weight:700;color:var(--bri)}
-    .modal{position:fixed;inset:0;background:rgba(0,0,0,.78);display:none;align-items:center;justify-content:center;padding:14px;z-index:50}
-    .modal.open{display:flex}
-    .mcard{width:100%;max-width:410px;background:var(--card);border:1px solid var(--acc);border-radius:15px;padding:16px}
-    .row2{display:flex;gap:8px;margin-top:12px}.row2 .btn{margin-top:0}
-    #msg,#msg-modal{margin-top:10px;font-size:13px;color:#86efac;white-space:pre-wrap}
-    a{color:var(--bri);display:inline-block;margin-top:14px;font-size:13px}
+    :root {
+      --bg-main: #070605;
+      --bg-surface: #0E0B09;
+      --bg-card: #16120E;
+      --bg-card-alt: #1E1813;
+      --bg-input: #241D16;
+      --fg-primary: #F8FAFC;
+      --fg-secondary: #C7B9A5;
+      --fg-muted: #948777;
+      --accent: #F59E0B;
+      --accent-bright: #FDE68A;
+      --accent2: #D97706;
+      --success: #22C55E;
+      --warn: #FBBF24;
+      --border: rgba(245, 158, 11, 0.38);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px 12px 36px;
+      background: radial-gradient(circle at top, #1b130b 0%, var(--bg-main) 65%);
+      color: var(--fg-primary);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      justify-content: center;
+    }
+    .shell {
+      width: 100%;
+      max-width: 520px;
+      background: rgba(14, 11, 9, 0.96);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.55);
+    }
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .brand { font-size: 22px; font-weight: 900; color: var(--accent-bright); margin: 0; }
+    .sub { font-size: 12px; color: var(--fg-secondary); margin: 2px 0 0; }
+    .btn-link {
+      background: var(--bg-input);
+      color: var(--accent-bright);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    /* Menú destacado con tarjetas numeradas 1, 2, 3 */
+    .menu-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin: 14px 0 18px;
+    }
+    .menu-card {
+      background: var(--bg-card);
+      border: 2px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 10px;
+      color: var(--fg-primary);
+      cursor: pointer;
+      text-align: left;
+      transition: transform 0.1s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .menu-card:hover { transform: translateY(-2px); border-color: var(--accent-bright); }
+    .menu-num {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 900;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-bottom: 6px;
+      color: #070605;
+    }
+    .menu-card[data-op="1"] .menu-num { background: var(--accent); }
+    .menu-card[data-op="2"] .menu-num { background: #38BDF8; }
+    .menu-card[data-op="3"] .menu-num { background: #C084FC; }
+    .menu-title { font-size: 13px; font-weight: 800; display: block; color: var(--accent-bright); }
+    .menu-desc { font-size: 11px; color: var(--fg-secondary); display: block; margin-top: 3px; }
+    .menu-card.active {
+      background: var(--bg-card-alt);
+      border-color: var(--accent-bright);
+      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25);
+    }
+
+    .panel {
+      display: none;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .panel.active { display: block; }
+    .panel h3 { margin: 0 0 10px; color: var(--accent-bright); font-size: 17px; }
+
+    label { display: block; font-size: 12px; font-weight: 700; color: var(--fg-secondary); margin: 10px 0 4px; }
+    input, select {
+      width: 100%;
+      background: var(--bg-input);
+      color: var(--fg-primary);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 11px;
+      font-size: 13px;
+    }
+    .btn-primary {
+      width: 100%;
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 12px;
+      border: none;
+      background: var(--accent);
+      color: #070605;
+      font-weight: 900;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .msg { margin-top: 10px; font-size: 13px; color: var(--success); white-space: pre-wrap; }
+    .msg.err { color: #F87171; }
+
+    /* Opción 2: Agenda */
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+    .filters input[type="date"] { width: auto; flex: 1; min-width: 140px; }
+    .chip {
+      background: var(--bg-input);
+      color: var(--accent-bright);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .chip.active { background: var(--accent); color: #070605; }
+    .cita-item {
+      background: #3B2808;
+      color: var(--accent-bright);
+      border: 1px solid rgba(253, 230, 138, 0.25);
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .cita-item.atendida { background: #143622; color: #86EFAC; border-color: rgba(134, 239, 172, 0.3); }
+    .check-btn {
+      width: 34px; height: 34px; border-radius: 8px; border: 1px solid currentColor;
+      background: rgba(0,0,0,0.25); color: inherit; font-size: 18px; cursor: pointer; flex-shrink: 0;
+    }
+    .cita-info { flex: 1; min-width: 0; }
+    .cita-top { font-size: 13px; font-weight: 800; display: flex; justify-content: space-between; gap: 8px; }
+    .cita-sub { font-size: 11px; opacity: 0.92; margin-top: 3px; }
+    .resumen {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--accent-bright);
+    }
+
+    /* Opción 3: Galería */
+    .stage {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      min-height: 250px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .stage img { width: 100%; height: 280px; object-fit: cover; display: block; }
+    .gal-tag { text-align: center; margin-top: 10px; font-size: 13px; font-weight: 800; color: var(--accent-bright); }
+    .gal-status { text-align: center; font-size: 12px; color: var(--warn); margin-top: 3px; }
+    .gal-meta { text-align: center; margin-top: 8px; font-size: 12px; color: var(--fg-secondary); white-space: pre-line; }
+    .gal-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
   </style>
 </head>
 <body>
-  <div class="caja">
-    <div class="top-hdr">
-      <h2>Menú BAR SAP</h2>
-      <button class="btn-reg-top" type="button" onclick="abrirModalRegistro()">+ Registrar Cliente</button>
+  <div class="shell">
+    <div class="top-bar">
+      <div>
+        <h1 class="brand">✂ BAR SAP</h1>
+        <p class="sub">Menú principal conectado a Neon PostgreSQL</p>
+      </div>
+      <a class="btn-link" href="/">← Inicio</a>
     </div>
 
-    <div class="tabs">
-      <button id="t1" class="tab" type="button" onclick="verTab('reg')">1. Registrarse</button>
-      <button id="t2" class="tab active" type="button" onclick="verTab('agenda')">2. Informe Agenda</button>
-      <button class="tab" type="button" disabled>3. Galería</button>
+    <div class="menu-grid" role="navigation" aria-label="Opciones del menú">
+      <button id="tab-1" class="menu-card active" data-op="1" onclick="seleccionarOpcion(1)">
+        <span class="menu-num">OPCIÓN 1</span>
+        <span class="menu-title">Registrarse</span>
+        <span class="menu-desc">Crear cliente en Neon</span>
+      </button>
+      <button id="tab-2" class="menu-card" data-op="2" onclick="seleccionarOpcion(2)">
+        <span class="menu-num">OPCIÓN 2</span>
+        <span class="menu-title">Informe Agenda</span>
+        <span class="menu-desc">Ver y marcar citas</span>
+      </button>
+      <button id="tab-3" class="menu-card" data-op="3" onclick="seleccionarOpcion(3)">
+        <span class="menu-num">OPCIÓN 3</span>
+        <span class="menu-title">Galería / Revista</span>
+        <span class="menu-desc">Carrusel 3 vistas</span>
+      </button>
     </div>
 
-    <div id="p-reg" class="panel">
+    <!-- OPCIÓN 1: REGISTRARSE -->
+    <section id="panel-1" class="panel active">
+      <h3>1. Registro de Cliente</h3>
       <form id="form-registro">
-        <label>Celular * <input id="celular" required placeholder="0414-0000000" /></label>
-        <label>Alias <input id="alias" placeholder="Opcional" /></label>
-        <label>Nombre y Apellido * <input id="nombre" required placeholder="Ana Gómez" /></label>
-        <label>Cumpleaños <input id="cumple" placeholder="15 de Mayo" /></label>
-        <button class="btn" type="submit">Guardar en Neon</button>
+        <label>Celular * <input id="reg-celular" required placeholder="0414-0000000" /></label>
+        <label>Alias <input id="reg-alias" placeholder="Opcional" /></label>
+        <label>Nombre y Apellido * <input id="reg-nombre" required placeholder="Ana Gómez" /></label>
+        <label>Cumpleaños <input id="reg-cumple" placeholder="15 de Mayo" /></label>
+        <button class="btn-primary" type="submit">Guardar Cliente en Neon</button>
       </form>
-      <div id="msg"></div>
-    </div>
+      <div id="reg-msg" class="msg"></div>
+    </section>
 
-    <div id="p-agenda" class="panel active">
-      <div class="bar">
-        <select id="inf-fecha" onchange="cargarAgenda()"></select>
-        <button id="btn-orden" class="chip" type="button" onclick="toggleOrden()">HORA</button>
-        <button id="btn-at" class="chip" type="button" onclick="toggleAtendidas()">TODAS</button>
-        <button id="btn-pr" class="chip on" type="button" onclick="togglePrecios()">$</button>
+    <!-- OPCIÓN 2: INFORME DE AGENDA -->
+    <section id="panel-2" class="panel">
+      <h3>2. Informe de Agenda</h3>
+      <div class="filters">
+        <input id="ag-fecha" type="date" onchange="cargarAgenda()" />
+        <button id="btn-precios" class="chip active" type="button" onclick="togglePrecios()">💲 Precios</button>
+        <button id="btn-atendidas" class="chip" type="button" onclick="toggleSoloAtendidas()">👁 Todas</button>
+        <button class="chip" type="button" onclick="cargarAgenda()">🔄</button>
       </div>
-      <div id="agenda-lista" class="lista"></div>
-      <div id="agenda-resumen" class="resumen">Cargando...</div>
-    </div>
+      <div id="ag-lista"></div>
+      <div id="ag-resumen" class="resumen">Selecciona una fecha para consultar.</div>
+    </section>
 
-    <a href="/">← Volver a index.html</a>
-  </div>
-
-  <!-- Modal Registro Rápido (desde botón superior o desde Agendar) -->
-  <div id="m-reg" class="modal" style="z-index:70" onclick="if(event.target===this)cerrar('m-reg')">
-    <div class="mcard">
-      <h3 style="margin:0 0 8px;color:var(--bri)">📝 Registro de Nuevo Cliente</h3>
-      <form id="form-registro-modal">
-        <label>Celular * <input id="m-celular" required placeholder="0414-0000000" /></label>
-        <label>Alias <input id="m-alias" placeholder="Opcional" /></label>
-        <label>Nombre y Apellido * <input id="m-nombre" required placeholder="Ana Gómez" /></label>
-        <label>Cumpleaños <input id="m-cumple" placeholder="15 de Mayo" /></label>
-        <div class="row2">
-          <button class="btn" type="submit">Guardar Cliente</button>
-          <button class="btn dark" type="button" onclick="cerrar('m-reg')">Cancelar</button>
-        </div>
-      </form>
-      <div id="msg-modal"></div>
-    </div>
-  </div>
-
-  <!-- Modal Agendar -->
-  <div id="m-ag" class="modal" onclick="if(event.target===this)cerrar('m-ag')">
-    <div class="mcard">
-      <h3 id="ag-tit" style="margin:0 0 8px;color:var(--bri)">Agendar Cita</h3>
-      <div class="lbl-row">
-        <label>Cliente *</label>
-        <button class="chip" type="button" onclick="abrirModalRegistro()">+ Nuevo cliente</button>
+    <!-- OPCIÓN 3: GALERÍA / REVISTA -->
+    <section id="panel-3" class="panel">
+      <h3>3. Galería / Revista</h3>
+      <div class="filters">
+        <select id="gal-servicio" onchange="cargarGaleria()">
+          <option value="">-- Ver Todos los Servicios --</option>
+        </select>
       </div>
-      <select id="ag-cli"></select>
-      <label>Área <select id="ag-area" onchange="cargarServArea()"></select></label>
-      <label>Servicio * <select id="ag-serv"></select></label>
-      <div class="row2">
-        <button class="btn" type="button" onclick="guardarCita()">Confirmar</button>
-        <button class="btn dark" type="button" onclick="cerrar('m-ag')">Cancelar</button>
+      <div id="gal-stage" class="stage" onclick="togglePausaGaleria()">Cargando...</div>
+      <div id="gal-tag" class="gal-tag"></div>
+      <div id="gal-status" class="gal-status"></div>
+      <div id="gal-meta" class="gal-meta"></div>
+      <div class="gal-nav">
+        <button class="chip" type="button" onclick="galAnterior()">◀ Anterior</button>
+        <span id="gal-counter" style="font-size:13px;font-weight:800;">0/0</span>
+        <button class="chip" type="button" onclick="galSiguiente()">Siguiente ▶</button>
       </div>
-    </div>
-  </div>
-
-  <!-- Modal Editar/Eliminar -->
-  <div id="m-ed" class="modal" onclick="if(event.target===this)cerrar('m-ed')">
-    <div class="mcard">
-      <h3 id="ed-cli" style="margin:0 0 8px;color:var(--bri)">Editar Cita</h3>
-      <label>Fecha <input id="ed-fecha" type="date" /></label>
-      <label>Hora <input id="ed-hora" /></label>
-      <label>Servicio <select id="ed-serv" onchange="cargarEmpEd()"></select></label>
-      <label>Empleado <select id="ed-emp"></select></label>
-      <label>Precio ($) <input id="ed-precio" type="number" step="0.01" /></label>
-      <label><input id="ed-at" type="checkbox" style="width:auto" /> Marcar como ATENDIDA</label>
-      <div class="row2">
-        <button class="btn" type="button" onclick="guardarEdicion()">Guardar</button>
-        <button class="btn red" type="button" onclick="borrarCita()">Eliminar</button>
-        <button class="btn dark" type="button" onclick="cerrar('m-ed')">Cerrar</button>
-      </div>
-    </div>
+    </section>
   </div>
 
   <script>
-    const st = { orden: "HORA", soloAt: false, precios: true, agFecha: "", agHora: "", edId: null, servCache: [] };
-    const cerrar = (id) => document.getElementById(id).classList.remove("open");
-    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+    const estado = {
+      verPrecios: true,
+      soloAtendidas: false,
+      filasAgenda: [],
+      totalSuma: 0,
+      itemsGal: [],
+      galIdx: 0,
+      vistaIdx: 0,
+      pausada: false,
+      timer: null,
+    };
 
-    function abrirModalRegistro() {
-      document.getElementById("msg-modal").textContent = "";
-      document.getElementById("form-registro-modal").reset();
-      document.getElementById("m-reg").classList.add("open");
-      setTimeout(() => document.getElementById("m-celular").focus(), 60);
+    function limpiarTimer() {
+      if (estado.timer) { clearTimeout(estado.timer); estado.timer = null; }
     }
 
-    function verTab(t) {
-      document.getElementById("t1").classList.toggle("active", t === "reg");
-      document.getElementById("t2").classList.toggle("active", t === "agenda");
-      document.getElementById("p-reg").classList.toggle("active", t === "reg");
-      document.getElementById("p-agenda").classList.toggle("active", t === "agenda");
-      if (t === "agenda") cargarAgenda();
+    function seleccionarOpcion(op) {
+      limpiarTimer();
+      [1, 2, 3].forEach((n) => {
+        document.getElementById("tab-" + n).classList.toggle("active", n === op);
+        document.getElementById("panel-" + n).classList.toggle("active", n === op);
+      });
+      if (op === 2) cargarAgenda();
+      if (op === 3) cargarGaleria();
     }
 
-    function initFechas() {
-      const sel = document.getElementById("inf-fecha");
-      const hoy = new Date();
-      for (let i = 0; i < 5; i++) {
-        const d = new Date(hoy); d.setDate(hoy.getDate() + i);
-        const f = d.toISOString().slice(0, 10);
-        sel.innerHTML += `<option value="${f}">${f}</option>`;
-      }
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
     }
 
-    function toggleOrden(){ st.orden = st.orden === "HORA" ? "EMPLEADO" : "HORA"; document.getElementById("btn-orden").textContent = st.orden; cargarAgenda(); }
-    function toggleAtendidas(){ st.soloAt = !st.soloAt; const b = document.getElementById("btn-at"); b.textContent = st.soloAt ? "ATENDIDAS" : "TODAS"; b.classList.toggle("on", st.soloAt); cargarAgenda(); }
-    function togglePrecios(){ st.precios = !st.precios; document.getElementById("btn-pr").classList.toggle("on", st.precios); cargarAgenda(); }
-
-    async function cargarAgenda() {
-      const fecha = document.getElementById("inf-fecha").value;
-      const r = await fetch(`/api/agenda?fecha=${encodeURIComponent(fecha)}`);
-      const d = await r.json();
-      if (!d.ok) { document.getElementById("agenda-lista").textContent = d.error; return; }
-      let rows = d.rows || [];
-      if (st.soloAt) rows = rows.filter(x => x.atendido === "SI");
-      const fp = (v) => st.precios ? `$${Number(v || 0).toFixed(2)}` : "******";
-      let html = "";
-
-      if (st.orden === "HORA") {
-        const porHora = {};
-        rows.forEach(x => (porHora[x.hora] = porHora[x.hora] || []).push(x));
-        for (let h = 8; h <= 20; h++) {
-          const hs = `${String(h).padStart(2, "0")}:00`;
-          const cs = porHora[hs] || [];
-          if (cs.length) {
-            cs.forEach(c => {
-              const ok = c.atendido === "SI";
-              html += `<div class="cita ${ok ? "ok" : ""}" onclick="abrirEditar(${c.id_ser_agen})">
-                <button class="chk" type="button" onclick="event.stopPropagation();toggleAt(${c.id_ser_agen})">${ok ? "☑" : "☐"}</button>
-                <div style="flex:1"><strong>${esc(c.hora)} · ${esc(c.nom_servicio)}</strong><br><small>👤 ${esc(c.cliente)} · ✂ ${esc(c.empleado)}</small></div>
-                <strong>${fp(c.precio)}</strong>
-              </div>`;
-            });
-            html += `<div class="libre" onclick="abrirAgendar('${fecha}','${hs}')"><span>↳ [ AGENDAR OTRA ]</span><span>${fp(0)}</span></div>`;
-          } else {
-            html += `<div class="libre" onclick="abrirAgendar('${fecha}','${hs}')"><span><strong>${hs}</strong> · [ DISPONIBLE ]</span><span>${fp(0)}</span></div>`;
-          }
-        }
-      } else {
-        const porEmp = {};
-        rows.forEach(x => (porEmp[x.empleado] = porEmp[x.empleado] || []).push(x));
-        Object.keys(porEmp).sort().forEach(emp => {
-          html += `<div class="grp">✂ ${esc(emp)} (${porEmp[emp].length})</div>`;
-          porEmp[emp].forEach(c => {
-            const ok = c.atendido === "SI";
-            html += `<div class="cita ${ok ? "ok" : ""}" onclick="abrirEditar(${c.id_ser_agen})">
-              <button class="chk" type="button" onclick="event.stopPropagation();toggleAt(${c.id_ser_agen})">${ok ? "☑" : "☐"}</button>
-              <div style="flex:1"><strong>${esc(c.hora)} · ${esc(c.nom_servicio)}</strong><br><small>👤 ${esc(c.cliente)}</small></div>
-              <strong>${fp(c.precio)}</strong>
-            </div>`;
-          });
-        });
-        if (!html) html = `<div class="libre"><span>Sin citas para este filtro</span><span>--</span></div>`;
-      }
-
-      document.getElementById("agenda-lista").innerHTML = html;
-      const atRows = rows.filter(x => x.atendido === "SI");
-      const ing = atRows.reduce((a, x) => a + Number(x.precio || 0), 0);
-      document.getElementById("agenda-resumen").textContent = st.precios
-        ? `Total día: $${Number(d.total_suma || 0).toFixed(2)} | Atendidas: ${atRows.length} | Ingresos: $${ing.toFixed(2)}`
-        : `Total día: [OCULTO] | Atendidas: ${atRows.length} | Ingresos: [OCULTO]`;
-    }
-
-    async function toggleAt(id) {
-      await fetch(`/api/citas/${id}/toggle-atendida`, { method: "POST" });
-      cargarAgenda();
-    }
-
-    async function recargarClientesSelect(selId = null) {
-      const d = await (await fetch("/api/catalogos-agenda")).json();
-      const sel = document.getElementById("ag-cli");
-      sel.innerHTML = (d.clientes || []).map(c => `<option value="${c.id_cliente}" ${selId && Number(c.id_cliente) === Number(selId) ? "selected" : ""}>${esc(c.label)}</option>`).join("");
-      return d;
-    }
-
-    async function abrirAgendar(fecha, hora) {
-      st.agFecha = fecha; st.agHora = hora;
-      document.getElementById("ag-tit").textContent = `Agendar · ${fecha} ${hora}`;
-      const d = await recargarClientesSelect();
-      document.getElementById("ag-area").innerHTML = '<option value="">-- Área --</option>' + (d.areas || []).map(a => `<option value="${a.id_area}">${esc(a.label)}</option>`).join("");
-      document.getElementById("ag-serv").innerHTML = "";
-      document.getElementById("m-ag").classList.add("open");
-    }
-
-    async function cargarServArea() {
-      const idArea = document.getElementById("ag-area").value;
-      const d = await (await fetch(`/api/servicios?id_area=${encodeURIComponent(idArea)}`)).json();
-      document.getElementById("ag-serv").innerHTML = (d.servicios || []).map(s => `<option value="${s.id_servicio}">${esc(s.label)}</option>`).join("");
-    }
-
-    async function guardarCita() {
-      const body = {
-        id_cliente: Number(document.getElementById("ag-cli").value),
-        fecha: st.agFecha,
-        hora: st.agHora,
-        id_servicio: Number(document.getElementById("ag-serv").value),
-      };
-      const d = await (await fetch("/api/agenda", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) })).json();
-      if (!d.ok) { alert(d.error); return; }
-      cerrar("m-ag"); cargarAgenda();
-    }
-
-    async function abrirEditar(id) {
-      st.edId = id;
-      const d = await (await fetch(`/api/citas/${id}`)).json();
-      if (!d.ok) return;
-      const c = d.cita;
-      st.servCache = d.servicios || [];
-      document.getElementById("ed-cli").textContent = `👤 ${c.cliente} (${c.celular})`;
-      document.getElementById("ed-fecha").value = c.fecha_reserva;
-      document.getElementById("ed-hora").value = c.hora;
-      document.getElementById("ed-precio").value = Number(c.precio || 0).toFixed(2);
-      document.getElementById("ed-at").checked = c.atendido === "SI";
-      document.getElementById("ed-serv").innerHTML = st.servCache.map(s => `<option value="${s.id_servicio}" ${s.id_servicio===c.id_servicio?"selected":""}>${esc(s.label)}</option>`).join("");
-      await cargarEmpEd(c.id_empleado);
-      document.getElementById("m-ed").classList.add("open");
-    }
-
-    async function cargarEmpEd(selId = null) {
-      const idServ = document.getElementById("ed-serv").value;
-      const found = st.servCache.find(s => Number(s.id_servicio) === Number(idServ));
-      if (found) document.getElementById("ed-precio").value = Number(found.precio || 0).toFixed(2);
-      const d = await (await fetch(`/api/empleados-servicio?id_servicio=${encodeURIComponent(idServ)}`)).json();
-      document.getElementById("ed-emp").innerHTML = (d.empleados || []).map(e => `<option value="${e.id_empleado}" ${e.id_empleado===selId?"selected":""}>${esc(e.label)}</option>`).join("");
-    }
-
-    async function guardarEdicion() {
-      const body = {
-        fecha: document.getElementById("ed-fecha").value,
-        hora: document.getElementById("ed-hora").value,
-        id_servicio: Number(document.getElementById("ed-serv").value),
-        id_empleado: Number(document.getElementById("ed-emp").value),
-        precio: Number(document.getElementById("ed-precio").value),
-        atendido: document.getElementById("ed-at").checked ? "SI" : "NO",
-      };
-      const d = await (await fetch(`/api/citas/${st.edId}`, { method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) })).json();
-      if (!d.ok) { alert(d.error); return; }
-      cerrar("m-ed"); cargarAgenda();
-    }
-
-    async function borrarCita() {
-      if (!confirm("¿Eliminar esta cita?")) return;
-      const d = await (await fetch(`/api/citas/${st.edId}`, { method: "DELETE" })).json();
-      if (!d.ok) { alert(d.error); return; }
-      cerrar("m-ed"); cargarAgenda();
-    }
-
-    async function enviarRegistro(payload, msgEl, formEl, esModal = false) {
-      const d = await (await fetch("/api/clientes", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload) })).json();
-      msgEl.textContent = d.ok ? `Cliente creado #${d.cliente.id}: ${d.cliente.nombre}` : `Error: ${d.error}`;
-      if (d.ok) {
-        formEl.reset();
-        if (esModal) {
-          if (document.getElementById("m-ag").classList.contains("open")) {
-            await recargarClientesSelect(d.cliente.id);
-          }
-          setTimeout(() => cerrar("m-reg"), 700);
-        }
-      }
-    }
-
+    // --- Opción 1: Registro ---
     document.getElementById("form-registro").addEventListener("submit", async (e) => {
       e.preventDefault();
-      await enviarRegistro(
-        {
-          celular: document.getElementById("celular").value.trim(),
-          alias: document.getElementById("alias").value.trim(),
-          nombre: document.getElementById("nombre").value.trim(),
-          cumple: document.getElementById("cumple").value.trim(),
-        },
-        document.getElementById("msg"),
-        e.target,
-        false
-      );
+      const msg = document.getElementById("reg-msg");
+      msg.classList.remove("err");
+      msg.textContent = "Guardando...";
+      const payload = {
+        celular: document.getElementById("reg-celular").value.trim(),
+        alias: document.getElementById("reg-alias").value.trim(),
+        nombre: document.getElementById("reg-nombre").value.trim(),
+        cumple: document.getElementById("reg-cumple").value.trim(),
+      };
+      try {
+        const res = await fetch("/api/clientes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || "Error al registrar");
+        msg.textContent = `Cliente guardado (#${data.cliente.id}): ${data.cliente.nombre}`;
+        e.target.reset();
+      } catch (err) {
+        msg.classList.add("err");
+        msg.textContent = "Error: " + err.message;
+      }
     });
 
-    document.getElementById("form-registro-modal").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      await enviarRegistro(
-        {
-          celular: document.getElementById("m-celular").value.trim(),
-          alias: document.getElementById("m-alias").value.trim(),
-          nombre: document.getElementById("m-nombre").value.trim(),
-          cumple: document.getElementById("m-cumple").value.trim(),
-        },
-        document.getElementById("msg-modal"),
-        e.target,
-        true
-      );
-    });
+    // --- Opción 2: Informe de Agenda ---
+    function togglePrecios() {
+      estado.verPrecios = !estado.verPrecios;
+      document.getElementById("btn-precios").classList.toggle("active", estado.verPrecios);
+      renderAgenda();
+    }
 
-    initFechas();
-    cargarAgenda();
+    function toggleSoloAtendidas() {
+      estado.soloAtendidas = !estado.soloAtendidas;
+      const btn = document.getElementById("btn-atendidas");
+      btn.textContent = estado.soloAtendidas ? "👁 Atendidas" : "👁 Todas";
+      btn.classList.toggle("active", estado.soloAtendidas);
+      renderAgenda();
+    }
+
+    async function cargarAgenda() {
+      const inputFecha = document.getElementById("ag-fecha");
+      if (!inputFecha.value) {
+        inputFecha.value = new Date().toISOString().slice(0, 10);
+      }
+      const lista = document.getElementById("ag-lista");
+      lista.textContent = "Consultando agenda...";
+      try {
+        const res = await fetch(`/api/agenda?fecha=${encodeURIComponent(inputFecha.value)}`);
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || "Error al consultar");
+        estado.filasAgenda = data.rows || [];
+        estado.totalSuma = Number(data.total_suma || 0);
+        renderAgenda();
+      } catch (err) {
+        lista.innerHTML = `<div class="msg err">Error: ${esc(err.message)}</div>`;
+      }
+    }
+
+    function renderAgenda() {
+      const lista = document.getElementById("ag-lista");
+      let rows = estado.filasAgenda;
+      if (estado.soloAtendidas) {
+        rows = rows.filter((r) => (r.atendido || "NO").toUpperCase() === "SI");
+      }
+      const fmt = (v) => estado.verPrecios ? `$${Number(v || 0).toFixed(2)}` : "******";
+
+      if (!rows.length) {
+        lista.innerHTML = `<div class="cita-sub">No hay citas para mostrar en esta fecha.</div>`;
+      } else {
+        lista.innerHTML = rows.map((r) => {
+          const at = (r.atendido || "NO").toUpperCase() === "SI";
+          return `
+            <div class="cita-item ${at ? "atendida" : ""}">
+              <button class="check-btn" type="button" onclick="toggleAtendida(${r.id_ser_agen})">${at ? "☑" : "☐"}</button>
+              <div class="cita-info">
+                <div class="cita-top">
+                  <span>${esc(r.hora)} · ${esc(r.nom_servicio)}</span>
+                  <span>${fmt(r.precio)}</span>
+                </div>
+                <div class="cita-sub">👤 ${esc(r.cliente)} · ✂ ${esc(r.empleado)}</div>
+              </div>
+            </div>`;
+        }).join("");
+      }
+
+      const atendidas = rows.filter((r) => (r.atendido || "NO").toUpperCase() === "SI");
+      const ingresos = atendidas.reduce((acc, r) => acc + Number(r.precio || 0), 0);
+      document.getElementById("ag-resumen").textContent = estado.verPrecios
+        ? `Total del día: $${estado.totalSuma.toFixed(2)} | Atendidas: ${atendidas.length} ($${ingresos.toFixed(2)})`
+        : `Total del día: [OCULTO] | Atendidas: ${atendidas.length} ([OCULTO])`;
+    }
+
+    async function toggleAtendida(id) {
+      try {
+        const res = await fetch(`/api/citas/${id}/toggle-atendida`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || "No se pudo actualizar");
+        await cargarAgenda();
+      } catch (err) {
+        alert("Error: " + err.message);
+      }
+    }
+
+    // --- Opción 3: Galería / Revista ---
+    async function cargarGaleria() {
+      limpiarTimer();
+      const sel = document.getElementById("gal-servicio");
+      const idServ = sel.value;
+      const qs = idServ ? `?id_servicio=${encodeURIComponent(idServ)}` : "";
+      try {
+        const res = await fetch(`/api/galeria${qs}`);
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || "Error en galería");
+
+        const actual = sel.value;
+        sel.innerHTML = `<option value="">-- Ver Todos los Servicios --</option>` +
+          (data.servicios || []).map((s) =>
+            `<option value="${s.id_servicio}">${esc(s.nom_servicio)} [${esc(s.estilo || "Estándar")}]</option>`
+          ).join("");
+        sel.value = actual;
+
+        estado.itemsGal = data.items || [];
+        estado.galIdx = 0;
+        estado.vistaIdx = 0;
+        estado.pausada = false;
+        renderGaleria();
+      } catch (err) {
+        document.getElementById("gal-stage").textContent = "Error: " + err.message;
+      }
+    }
+
+    function renderGaleria() {
+      limpiarTimer();
+      const stage = document.getElementById("gal-stage");
+      if (!estado.itemsGal.length) {
+        stage.textContent = "[ Sin registros en la galería ]";
+        document.getElementById("gal-tag").textContent = "";
+        document.getElementById("gal-status").textContent = "";
+        document.getElementById("gal-meta").textContent = "";
+        document.getElementById("gal-counter").textContent = "0/0";
+        return;
+      }
+      const item = estado.itemsGal[estado.galIdx];
+      const vistas = [
+        { src: item.frente, label: "1. FRENTE" },
+        { src: item.lado, label: "2. LADO / PERFIL" },
+        { src: item.atras, label: "3. ATRÁS / POSTERIOR" },
+      ];
+      const v = vistas[estado.vistaIdx % vistas.length];
+      stage.innerHTML = v.src
+        ? `<img src="${v.src}" alt="${esc(v.label)}" />`
+        : `<div style="padding:20px;color:#c7b9a5;">[ Sin toma para esta vista ]</div>`;
+      document.getElementById("gal-tag").textContent = `— ${v.label} —`;
+      document.getElementById("gal-status").textContent = estado.pausada ? "⏸ PAUSADO (toca para reanudar)" : "▶ REPRODUCIENDO";
+      document.getElementById("gal-meta").textContent =
+        `${item.nom_servicio}\nEstilo: ${item.estilo || "—"} | Fecha: ${item.fecha || "—"}\n${item.descripcion || "—"}`;
+      document.getElementById("gal-counter").textContent = `${estado.galIdx + 1}/${estado.itemsGal.length}`;
+
+      if (!estado.pausada) {
+        estado.timer = setTimeout(() => {
+          estado.vistaIdx = (estado.vistaIdx + 1) % vistas.length;
+          renderGaleria();
+        }, 3000);
+      }
+    }
+
+    function togglePausaGaleria() {
+      if (!estado.itemsGal.length) return;
+      estado.pausada = !estado.pausada;
+      renderGaleria();
+    }
+
+    function galAnterior() {
+      if (!estado.itemsGal.length) return;
+      estado.galIdx = (estado.galIdx - 1 + estado.itemsGal.length) % estado.itemsGal.length;
+      estado.vistaIdx = 0;
+      renderGaleria();
+    }
+
+    function galSiguiente() {
+      if (!estado.itemsGal.length) return;
+      estado.galIdx = (estado.galIdx + 1) % estado.itemsGal.length;
+      estado.vistaIdx = 0;
+      renderGaleria();
+    }
   </script>
 </body>
 </html>
@@ -428,8 +561,8 @@ MENU_HTML = """
 def inicio():
     """
     - FUNCION: inicio
-    - PROCESO: Lee index.html desde la misma carpeta del script.
-    - RESULTADO: Devuelve la ventana inicial del portal.
+    - PROCESO: Lee index.html desde la misma carpeta de nuevo.py y lo envía al navegador.
+    - RESULTADO: Muestra la ventana de entrada del portal (HTTP 200).
     """
     ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
     with open(ruta, "r", encoding="utf-8") as f:
@@ -440,8 +573,8 @@ def inicio():
 def salud():
     """
     - FUNCION: salud
-    - PROCESO: Comprueba que psycopg2 pueda abrir y cerrar conexión con Neon.
-    - RESULTADO: Responde JSON con ok=True si la BD está disponible.
+    - PROCESO: Abre y cierra una conexión rápida con Neon para confirmar disponibilidad.
+    - RESULTADO: Devuelve JSON con ok=True si la base de datos respondió.
     """
     try:
         conn = conectar_bd()
@@ -455,7 +588,7 @@ def salud():
 def menu():
     """
     - FUNCION: menu
-    - PROCESO: Entrega la interfaz con Opción 1 (Registro) y Opción 2 (Informe de Agenda).
+    - PROCESO: Entrega la interfaz con las 3 opciones destacadas (Registro, Agenda, Galería).
     - RESULTADO: Renderiza MENU_HTML en el navegador.
     """
     return render_template_string(MENU_HTML)
@@ -464,9 +597,9 @@ def menu():
 @app.route("/api/clientes", methods=["POST"])
 def crear_cliente():
     """
-    - FUNCION: crear_cliente (Opción 1)
-    - PROCESO: Valida celular/nombre e inserta el cliente en la tabla `cliente`.
-    - RESULTADO: Devuelve JSON con el id y datos del cliente registrado.
+    - FUNCION: crear_cliente (Opción 1: Registrarse)
+    - PROCESO: Valida celular y nombre, añade el alias si existe e inserta en `cliente`.
+    - RESULTADO: Devuelve JSON con el ID y nombre del cliente creado.
     """
     payload = request.get_json(force=True) or {}
     celular = (payload.get("celular") or "").strip()
@@ -497,10 +630,9 @@ def crear_cliente():
 @app.route("/api/agenda", methods=["GET"])
 def obtener_agenda():
     """
-    - FUNCION: obtener_agenda (Opción 2 - lectura)
-    - PROCESO: Consulta citas del día en Neon uniendo agenda, servicios_agendados,
-      servicio, empleado y cliente, y calcula la sumatoria del día.
-    - RESULTADO: Devuelve JSON con `rows` y `total_suma`.
+    - FUNCION: obtener_agenda (Opción 2: Informe de Agenda)
+    - PROCESO: Consulta en Neon las citas reservadas para la fecha solicitada y suma sus precios.
+    - RESULTADO: Devuelve JSON con `rows` (citas) y `total_suma` (total del día).
     """
     fecha = (request.args.get("fecha") or "").strip() or datetime.date.today().strftime("%Y-%m-%d")
     try:
@@ -508,29 +640,40 @@ def obtener_agenda():
         try:
             cur = conn.cursor()
             cur.execute(
-                """SELECT sa.id_ser_agen, sa.hora, s.nom_servicio,
-                          e.nombres || ' ' || e.apellidos, c.nombre_apellido, sa.precio,
-                          e.id_empleado, sa.atendido
-                   FROM servicios_agendados sa
-                   JOIN agenda a ON sa.id_agenda = a.id_agenda
-                   JOIN servicio s ON sa.id_servicio = s.id_servicio
-                   JOIN empleado e ON sa.id_empleado = e.id_empleado
-                   JOIN cliente c ON a.id_cliente = c.id_cliente
-                   WHERE a.fecha_reserva = %s
-                   ORDER BY sa.hora ASC, e.nombres ASC, e.apellidos ASC""",
+                """
+                SELECT sa.id_ser_agen, sa.hora, s.nom_servicio,
+                       e.nombres || ' ' || e.apellidos, c.nombre_apellido, sa.precio,
+                       e.id_empleado, sa.atendido
+                FROM servicios_agendados sa
+                JOIN agenda a ON sa.id_agenda = a.id_agenda
+                JOIN servicio s ON sa.id_servicio = s.id_servicio
+                JOIN empleado e ON sa.id_empleado = e.id_empleado
+                JOIN cliente c ON a.id_cliente = c.id_cliente
+                WHERE a.fecha_reserva = %s
+                ORDER BY sa.hora ASC, e.nombres ASC, e.apellidos ASC
+                """,
                 (fecha,),
             )
             rows = [
                 {
-                    "id_ser_agen": r[0], "hora": r[1], "nom_servicio": r[2],
-                    "empleado": r[3], "cliente": r[4], "precio": float(r[5] or 0.0),
-                    "id_empleado": r[6], "atendido": (r[7] or "NO").upper(),
+                    "id_ser_agen": r[0],
+                    "hora": r[1],
+                    "nom_servicio": r[2],
+                    "empleado": r[3],
+                    "cliente": r[4],
+                    "precio": float(r[5] or 0.0),
+                    "id_empleado": r[6],
+                    "atendido": (r[7] or "NO").upper(),
                 }
                 for r in cur.fetchall()
             ]
             cur.execute(
-                """SELECT SUM(sa.precio) FROM servicios_agendados sa
-                   JOIN agenda a ON sa.id_agenda = a.id_agenda WHERE a.fecha_reserva = %s""",
+                """
+                SELECT SUM(sa.precio)
+                FROM servicios_agendados sa
+                JOIN agenda a ON sa.id_agenda = a.id_agenda
+                WHERE a.fecha_reserva = %s
+                """,
                 (fecha,),
             )
             total_suma = float(cur.fetchone()[0] or 0.0)
@@ -541,183 +684,12 @@ def obtener_agenda():
         return jsonify({"ok": False, "error": str(exc)}), 500
 
 
-@app.route("/api/catalogos-agenda", methods=["GET"])
-def catalogos_agenda():
-    """
-    - FUNCION: catalogos_agenda
-    - PROCESO: Obtiene clientes, áreas operativas/de servicio y empleados para el modal de agendar.
-    - RESULTADO: Devuelve listas listas para rellenar los <select>.
-    """
-    try:
-        conn = conectar_bd()
-        try:
-            cur = conn.cursor()
-            cur.execute("SELECT id_cliente, nombre_apellido, nro_celular FROM cliente ORDER BY nombre_apellido ASC")
-            clientes = [{"id_cliente": r[0], "label": f"{r[1]} - {r[2]}"} for r in cur.fetchall()]
-            cur.execute(
-                """SELECT id_area, nom_area, nom_departamento FROM area
-                   WHERE UPPER(COALESCE(nom_area, '')) LIKE '%%OPERATIV%%'
-                      OR UPPER(COALESCE(nom_departamento, '')) LIKE '%%SERVICI%%'
-                   ORDER BY nom_area ASC, nom_departamento ASC"""
-            )
-            areas = [{"id_area": r[0], "label": f"{r[1]} - {r[2] or 'General'}"} for r in cur.fetchall()]
-            cur.execute("SELECT id_empleado, nombres, apellidos FROM empleado ORDER BY nombres ASC")
-            empleados = [{"id_empleado": r[0], "label": f"{r[1]} {r[2]}"} for r in cur.fetchall()]
-        finally:
-            conn.close()
-        return jsonify({"ok": True, "clientes": clientes, "areas": areas, "empleados": empleados})
-    except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 500
-
-
-@app.route("/api/servicios", methods=["GET"])
-def listar_servicios():
-    """
-    - FUNCION: listar_servicios
-    - PROCESO: Filtra servicios por área (o empleado) en Neon.
-    - RESULTADO: Devuelve JSON con los servicios y su precio formateado.
-    """
-    id_area = request.args.get("id_area")
-    try:
-        conn = conectar_bd()
-        try:
-            cur = conn.cursor()
-            if id_area:
-                cur.execute(
-                    "SELECT id_servicio, nom_servicio, estilo, precio FROM servicio WHERE id_area = %s ORDER BY nom_servicio ASC",
-                    (int(id_area),),
-                )
-            else:
-                cur.execute("SELECT id_servicio, nom_servicio, estilo, precio FROM servicio ORDER BY nom_servicio ASC")
-            servicios = [
-                {
-                    "id_servicio": r[0], "precio": float(r[3] or 0.0),
-                    "label": f"{r[1]} [{r[2] or 'Estándar'}] - ${float(r[3] or 0):.2f}",
-                }
-                for r in cur.fetchall()
-            ]
-        finally:
-            conn.close()
-        return jsonify({"ok": True, "servicios": servicios})
-    except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 500
-
-
-@app.route("/api/empleados-servicio", methods=["GET"])
-def empleados_por_servicio():
-    """
-    - FUNCION: empleados_por_servicio
-    - PROCESO: Busca empleados activos habilitados para un servicio dado.
-    - RESULTADO: Devuelve JSON con la lista de empleados.
-    """
-    id_serv = request.args.get("id_servicio")
-    try:
-        conn = conectar_bd()
-        try:
-            cur = conn.cursor()
-            cur.execute(
-                """SELECT e.id_empleado, e.nombres || ' ' || e.apellidos
-                   FROM empleado e JOIN empleado_servicio es ON e.id_empleado = es.id_empleado
-                   WHERE es.id_servicio = %s AND UPPER(COALESCE(es.activo, 'SI')) = 'SI'
-                   ORDER BY e.nombres ASC""",
-                (int(id_serv),),
-            )
-            empleados = [{"id_empleado": r[0], "label": r[1]} for r in cur.fetchall()]
-        finally:
-            conn.close()
-        return jsonify({"ok": True, "empleados": empleados})
-    except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 500
-
-
-@app.route("/api/agenda", methods=["POST"])
-def crear_cita_agenda():
-    """
-    - FUNCION: crear_cita_agenda
-    - PROCESO: Valida tope de 3 servicios/día y choques, asigna empleado disponible
-      e inserta el detalle en `servicios_agendados` (creando o actualizando `agenda`).
-    - RESULTADO: Confirma la reserva con HTTP 200 o devuelve error de conflicto/validación.
-    """
-    payload = request.get_json(force=True) or {}
-    id_cli = payload.get("id_cliente")
-    fecha = (payload.get("fecha") or "").strip()
-    hora = (payload.get("hora") or "").strip()
-    id_serv = payload.get("id_servicio")
-    if not id_cli or not fecha or not hora or not id_serv:
-        return jsonify({"ok": False, "error": "Faltan datos."}), 400
-    try:
-        conn = conectar_bd()
-        try:
-            cur = conn.cursor()
-            cur.execute(
-                """SELECT COUNT(*) FROM servicios_agendados sa
-                   JOIN agenda a ON sa.id_agenda = a.id_agenda
-                   WHERE a.id_cliente = %s AND a.fecha_reserva = %s""",
-                (int(id_cli), fecha),
-            )
-            if cur.fetchone()[0] >= 3:
-                return jsonify({"ok": False, "error": "Máximo 3 servicios/día."}), 400
-            cur.execute(
-                """SELECT COUNT(*) FROM servicios_agendados sa
-                   JOIN agenda a ON sa.id_agenda = a.id_agenda
-                   WHERE a.id_cliente = %s AND a.fecha_reserva = %s AND sa.hora = %s""",
-                (int(id_cli), fecha, hora),
-            )
-            if cur.fetchone()[0] > 0:
-                return jsonify({"ok": False, "error": "Cliente ya tiene cita a esa hora."}), 400
-            cur.execute("SELECT precio FROM servicio WHERE id_servicio = %s", (int(id_serv),))
-            r = cur.fetchone()
-            if not r:
-                return jsonify({"ok": False, "error": "Servicio no encontrado."}), 404
-            precio = float(r[0] or 0.0)
-            cur.execute(
-                """SELECT e.id_empleado FROM empleado e
-                   JOIN empleado_servicio es ON e.id_empleado = es.id_empleado
-                   WHERE es.id_servicio = %s AND UPPER(COALESCE(es.activo, 'SI')) = 'SI'""",
-                (int(id_serv),),
-            )
-            emp_asignado = next((row[0] for row in cur.fetchall() if not _empleado_ocupado(cur, row[0], fecha, hora)), None)
-            if emp_asignado is None:
-                return jsonify({"ok": False, "error": "No hay empleado disponible."}), 409
-
-            cur.execute(
-                "SELECT id_agenda FROM agenda WHERE id_cliente = %s AND fecha_reserva = %s ORDER BY id_agenda DESC LIMIT 1",
-                (int(id_cli), fecha),
-            )
-            ra = cur.fetchone()
-            if ra:
-                id_ag = ra[0]
-                cur.execute(
-                    "INSERT INTO servicios_agendados (id_agenda, id_servicio, id_empleado, hora, precio, atendido) VALUES (%s,%s,%s,%s,%s,'NO')",
-                    (id_ag, int(id_serv), emp_asignado, hora, precio),
-                )
-                cur.execute("SELECT SUM(precio) FROM servicios_agendados WHERE id_agenda = %s", (id_ag,))
-                cur.execute("UPDATE agenda SET total = %s WHERE id_agenda = %s", (float(cur.fetchone()[0] or 0.0), id_ag))
-            else:
-                fs = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                cur.execute(
-                    "INSERT INTO agenda (id_cliente, fecha_sistem, fecha_reserva, total, propina) VALUES (%s,%s,%s,%s,0) RETURNING id_agenda",
-                    (int(id_cli), fs, fecha, precio),
-                )
-                id_ag = cur.fetchone()[0]
-                cur.execute(
-                    "INSERT INTO servicios_agendados (id_agenda, id_servicio, id_empleado, hora, precio, atendido) VALUES (%s,%s,%s,%s,%s,'NO')",
-                    (id_ag, int(id_serv), emp_asignado, hora, precio),
-                )
-            conn.commit()
-        finally:
-            conn.close()
-        return jsonify({"ok": True, "message": f"Cita agendada para las {hora}"})
-    except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 500
-
-
 @app.route("/api/citas/<int:id_ser_agen>/toggle-atendida", methods=["POST"])
-def toggle_atendida(id_ser_agen: int):
+def toggle_atendida(id_ser_agen):
     """
-    - FUNCION: toggle_atendida
-    - PROCESO: Alterna el estado `atendido` entre 'SI' y 'NO' en `servicios_agendados`.
-    - RESULTADO: Devuelve el nuevo estado en JSON.
+    - FUNCION: toggle_atendida (apoyo a Opción 2)
+    - PROCESO: Alterna el estado `atendido` de una cita entre 'SI' y 'NO' en Neon.
+    - RESULTADO: Devuelve JSON con el nuevo estado `atendido`.
     """
     try:
         conn = conectar_bd()
@@ -726,7 +698,7 @@ def toggle_atendida(id_ser_agen: int):
             cur.execute("SELECT atendido FROM servicios_agendados WHERE id_ser_agen = %s", (id_ser_agen,))
             row = cur.fetchone()
             if not row:
-                return jsonify({"ok": False, "error": "Cita no encontrada."}), 404
+                return jsonify({"ok": False, "error": "Cita no encontrada"}), 404
             nuevo = "SI" if (row[0] or "NO").upper() != "SI" else "NO"
             cur.execute("UPDATE servicios_agendados SET atendido = %s WHERE id_ser_agen = %s", (nuevo, id_ser_agen))
             conn.commit()
@@ -737,131 +709,56 @@ def toggle_atendida(id_ser_agen: int):
         return jsonify({"ok": False, "error": str(exc)}), 500
 
 
-@app.route("/api/citas/<int:id_ser_agen>", methods=["GET"])
-def obtener_cita(id_ser_agen: int):
+@app.route("/api/galeria", methods=["GET"])
+def obtener_galeria():
     """
-    - FUNCION: obtener_cita
-    - PROCESO: Recupera los datos de una cita específica junto con el catálogo de servicios.
-    - RESULTADO: Devuelve JSON con `cita` y `servicios` para rellenar el modal de edición.
+    - FUNCION: obtener_galeria (Opción 3: Galería / Revista)
+    - PROCESO: Obtiene el catálogo de servicios y las fotos activas (frente, lado, atrás)
+      filtrando opcionalmente por `id_servicio`.
+    - RESULTADO: Devuelve JSON con `servicios` y `items` normalizados para el navegador.
     """
+    id_serv = (request.args.get("id_servicio") or "").strip()
     try:
         conn = conectar_bd()
         try:
             cur = conn.cursor()
-            cur.execute(
-                """SELECT sa.id_agenda, sa.id_servicio, sa.id_empleado, sa.hora, sa.precio,
-                          a.fecha_reserva, c.nombre_apellido, c.nro_celular, sa.atendido
-                   FROM servicios_agendados sa
-                   JOIN agenda a ON sa.id_agenda = a.id_agenda
-                   JOIN cliente c ON a.id_cliente = c.id_cliente
-                   WHERE sa.id_ser_agen = %s""",
-                (id_ser_agen,),
-            )
-            row = cur.fetchone()
-            if not row:
-                return jsonify({"ok": False, "error": "Cita no encontrada."}), 404
-            cur.execute("SELECT id_servicio, nom_servicio, estilo, precio FROM servicio ORDER BY nom_servicio ASC")
-            servicios = [
-                {"id_servicio": s[0], "precio": float(s[3] or 0.0), "label": f"{s[1]} [{s[2] or 'Estándar'}] - ${float(s[3] or 0):.2f}"}
-                for s in cur.fetchall()
+            cur.execute("SELECT id_servicio, nom_servicio, estilo FROM servicio ORDER BY nom_servicio ASC")
+            servicios = [{"id_servicio": r[0], "nom_servicio": r[1], "estilo": r[2]} for r in cur.fetchall()]
+
+            if id_serv:
+                cur.execute(
+                    """
+                    SELECT s.nom_servicio, s.estilo, g.doc_frente, g.doc_lado, g.doc_atras, g.descripcion, g.fecha
+                    FROM galeria g JOIN servicio s ON g.id_servicio = s.id_servicio
+                    WHERE g.id_servicio = %s AND UPPER(COALESCE(g.activo, 'SI')) = 'SI'
+                    ORDER BY g.id_galeria DESC
+                    """,
+                    (int(id_serv),),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT s.nom_servicio, s.estilo, g.doc_frente, g.doc_lado, g.doc_atras, g.descripcion, g.fecha
+                    FROM galeria g JOIN servicio s ON g.id_servicio = s.id_servicio
+                    WHERE UPPER(COALESCE(g.activo, 'SI')) = 'SI'
+                    ORDER BY s.nom_servicio, g.id_galeria DESC
+                    """
+                )
+            items = [
+                {
+                    "nom_servicio": r[0],
+                    "estilo": r[1],
+                    "frente": normalizar_imagen_src(r[2]),
+                    "lado": normalizar_imagen_src(r[3]),
+                    "atras": normalizar_imagen_src(r[4]),
+                    "descripcion": r[5],
+                    "fecha": str(r[6] or ""),
+                }
+                for r in cur.fetchall()
             ]
         finally:
             conn.close()
-        return jsonify({
-            "ok": True,
-            "cita": {
-                "id_ser_agen": id_ser_agen, "id_agenda": row[0], "id_servicio": row[1],
-                "id_empleado": row[2], "hora": row[3], "precio": float(row[4] or 0.0),
-                "fecha_reserva": str(row[5]), "cliente": row[6], "celular": row[7],
-                "atendido": (row[8] or "NO").upper(),
-            },
-            "servicios": servicios,
-        })
-    except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 500
-
-
-@app.route("/api/citas/<int:id_ser_agen>", methods=["PUT"])
-def actualizar_cita(id_ser_agen: int):
-    """
-    - FUNCION: actualizar_cita
-    - PROCESO: Valida disponibilidad y duplicados, actualiza `servicios_agendados`
-      y recalcula el total de `agenda` (subtotal + propina).
-    - RESULTADO: Confirma la modificación o devuelve HTTP 409 si hay choque.
-    """
-    payload = request.get_json(force=True) or {}
-    nf = (payload.get("fecha") or "").strip()
-    nh = (payload.get("hora") or "").strip()
-    ns = int(payload.get("id_servicio"))
-    ne = int(payload.get("id_empleado"))
-    np_ = float(payload.get("precio", 0.0))
-    na = "SI" if (payload.get("atendido") or "NO").upper() == "SI" else "NO"
-    try:
-        conn = conectar_bd()
-        try:
-            cur = conn.cursor()
-            cur.execute(
-                """SELECT sa.id_agenda, a.id_cliente, a.propina FROM servicios_agendados sa
-                   JOIN agenda a ON sa.id_agenda = a.id_agenda WHERE sa.id_ser_agen = %s""",
-                (id_ser_agen,),
-            )
-            base = cur.fetchone()
-            if not base:
-                return jsonify({"ok": False, "error": "Cita no encontrada."}), 404
-            id_agenda, id_cli, propina = base
-            if _empleado_ocupado(cur, ne, nf, nh, excluir=id_ser_agen):
-                return jsonify({"ok": False, "error": "Empleado ocupado."}), 409
-            cur.execute(
-                """UPDATE servicios_agendados
-                   SET id_servicio=%s, id_empleado=%s, hora=%s, precio=%s, atendido=%s
-                   WHERE id_ser_agen=%s""",
-                (ns, ne, nh, np_, na, id_ser_agen),
-            )
-            cur.execute("UPDATE agenda SET fecha_reserva = %s WHERE id_agenda = %s", (nf, id_agenda))
-            cur.execute("SELECT SUM(precio) FROM servicios_agendados WHERE id_agenda = %s", (id_agenda,))
-            sub = float(cur.fetchone()[0] or 0.0)
-            cur.execute("UPDATE agenda SET total = %s WHERE id_agenda = %s", (sub + float(propina or 0.0), id_agenda))
-            conn.commit()
-        finally:
-            conn.close()
-        return jsonify({"ok": True, "message": "Cita modificada"})
-    except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 500
-
-
-@app.route("/api/citas/<int:id_ser_agen>", methods=["DELETE"])
-def borrar_cita(id_ser_agen: int):
-    """
-    - FUNCION: borrar_cita
-    - PROCESO: Elimina el detalle en `servicios_agendados`; si no quedan citas en
-      esa `agenda`, borra la cabecera, o si quedan, recalcula su total.
-    - RESULTADO: Confirma la eliminación en JSON.
-    """
-    try:
-        conn = conectar_bd()
-        try:
-            cur = conn.cursor()
-            cur.execute(
-                """SELECT sa.id_agenda, a.propina FROM servicios_agendados sa
-                   JOIN agenda a ON sa.id_agenda = a.id_agenda WHERE sa.id_ser_agen = %s""",
-                (id_ser_agen,),
-            )
-            base = cur.fetchone()
-            if not base:
-                return jsonify({"ok": False, "error": "Cita no encontrada."}), 404
-            id_agenda, propina = base
-            cur.execute("DELETE FROM servicios_agendados WHERE id_ser_agen = %s", (id_ser_agen,))
-            cur.execute("SELECT COUNT(*) FROM servicios_agendados WHERE id_agenda = %s", (id_agenda,))
-            if cur.fetchone()[0] == 0:
-                cur.execute("DELETE FROM agenda WHERE id_agenda = %s", (id_agenda,))
-            else:
-                cur.execute("SELECT SUM(precio) FROM servicios_agendados WHERE id_agenda = %s", (id_agenda,))
-                st_val = float(cur.fetchone()[0] or 0.0)
-                cur.execute("UPDATE agenda SET total = %s WHERE id_agenda = %s", (st_val + float(propina or 0.0), id_agenda))
-            conn.commit()
-        finally:
-            conn.close()
-        return jsonify({"ok": True, "message": "Cita eliminada"})
+        return jsonify({"ok": True, "servicios": servicios, "items": items})
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500
 
