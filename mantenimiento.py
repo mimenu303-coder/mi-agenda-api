@@ -117,7 +117,7 @@ MANT_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>BAR SAP — Mantenimiento</title>
+<title>BARBERIA - SPA EL PANTERA— Mantenimiento</title>
 <style>
 :root{
   --bg:#070605;--surface:#0E0B09;--card:#16120E;--input:#241D16;
@@ -174,7 +174,7 @@ th{color:var(--bright);background:#201811}
 <div class="wrap">
   <div class="hdr">
     <div>
-      <h1>🛠 BAR SAP — Mantenimiento</h1>
+      <h1>🛠 BARBERIA - SPA EL PANTERA — Mantenimiento</h1>
       <div class="sub">Controlado por autenticación en Neon PostgreSQL</div>
     </div>
     <div style="display:flex;gap:8px;align-items:center">
