@@ -1,7 +1,7 @@
 """
 BAR SAP — Módulo de Mantenimiento (mantenimiento.py)
-Permite administrar empleados, áreas/cargos, servicios, asignaciones,
-galería de fotos (subir y eliminar), informes por rango de fechas
+Permite administrar empleados (con cédula y celular), áreas/cargos, servicios,
+asignaciones, galería de fotos (subir y eliminar), informes por rango de fechas
 y gestión de usuarios administradores (visible solo para el superadmin 'admin').
 
 Todo el acceso está protegido con autenticación contra la tabla usuarios_admin en Neon.
@@ -13,8 +13,8 @@ from flask import Blueprint, Flask, jsonify, render_template_string, request, se
 from werkzeug.security import check_password_hash, generate_password_hash
 import psycopg2
 
-# Creamos un Blueprint para que pueda montarse dentro de nuevo.py
-# y también ejecutarse solo si alguien corre `gunicorn mantenimiento:app`
+# Blueprint: es como un "mini-módulo" de rutas que puede enchufarse dentro de otra app Flask
+# (por ejemplo, app.register_blueprint(mant_bp)) o ejecutarse solo en este archivo.
 mant_bp = Blueprint("mantenimiento", __name__)
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
@@ -22,10 +22,10 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 
 def normalizar_url_neon(url: str) -> str:
     """
-    - ¿PARA QUÉ ES?: Prepara la dirección de conexión a la base de datos Neon.
-    - ¿QUÉ HACE?: Quita parámetros que a veces dan error (channel_binding) y se
-      asegura de que incluya sslmode=require para que la conexión viaje cifrada.
-    - ¿QUÉ RETORNA?: Un texto (str) con la URL limpia y lista para conectarse.
+    - ¿PARA QUÉ ES?: Preparar la cadena de conexión a Neon PostgreSQL.
+    - ¿QUÉ HACE?: Elimina parámetros problemáticos como `channel_binding` y asegura
+      que exista `sslmode=require` (cifrado obligatorio en conexiones a la nube).
+    - ¿QUÉ RETORNA?: Un texto (str) con la URL lista para `psycopg2.connect`.
     """
     limpia = (url or "").strip()
     for p in ("&channel_binding=require", "?channel_binding=require", "channel_binding=require"):
@@ -37,10 +37,9 @@ def normalizar_url_neon(url: str) -> str:
 
 def conectar_bd():
     """
-    - ¿PARA QUÉ ES?: Abrir una conexión con la base de datos en la nube (Neon PostgreSQL).
-    - ¿QUÉ HACE?: Lee la variable DATABASE_URL, la limpia usando normalizar_url_neon
-      y se conecta con un tiempo máximo de espera de 10 segundos.
-    - ¿QUÉ RETORNA?: Un objeto de conexión activo para poder hacer consultas SQL.
+    - ¿PARA QUÉ ES?: Abrir un canal de comunicación con la base de datos.
+    - ¿QUÉ HACE?: Valida que `DATABASE_URL` exista y conecta con timeout de 10s.
+    - ¿QUÉ RETORNA?: Objeto de conexión `psycopg2` listo para crear cursores SQL.
     """
     url = normalizar_url_neon(DATABASE_URL)
     if not url:
@@ -50,12 +49,10 @@ def conectar_bd():
 
 def inicializar_tabla_admin():
     """
-    - ¿PARA QUÉ ES?: Garantizar que exista la tabla de usuarios y al menos un administrador.
-    - ¿QUÉ HACE?: Crea la tabla `usuarios_admin` si aún no existe. Si está vacía,
-      inserta el usuario inicial (por defecto 'admin' con clave 'admin123',
-      o lo que indiquen las variables de entorno ADMIN_USER y ADMIN_PASS),
-      guardando la contraseña de forma segura (encriptada/hasheada).
-    - ¿QUÉ RETORNA?: No retorna valor (None); deja la base de datos lista para usar.
+    - ¿PARA QUÉ ES?: Asegurar que exista la tabla de administradores antes de iniciar sesión.
+    - ¿QUÉ HACE?: Crea `usuarios_admin` si no existe y, si está vacía, crea el usuario
+      inicial con contraseña encriptada (hash), nunca en texto plano.
+    - ¿QUÉ RETORNA?: None.
     """
     conn = conectar_bd()
     try:
@@ -78,16 +75,18 @@ def inicializar_tabla_admin():
                 (usr, generate_password_hash(pwd)),
             )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
 
 def handle_db_errors(fn):
     """
-    - ¿PARA QUÉ ES?: Proteger las rutas de la API para que el servidor no se caiga si hay un error.
-    - ¿QUÉ HACE?: Envuelve una función y atrapa cualquier fallo (como datos duplicados
-      o problemas de red) para responder siempre con un mensaje JSON claro.
-    - ¿QUÉ RETORNA?: La respuesta normal si todo sale bien, o un JSON con `ok: False` y el error.
+    - ¿PARA QUÉ ES?: Evitar que un error de SQL tumbe el servidor o devuelva HTML roto.
+    - ¿QUÉ HACE?: Atrapa errores de integridad/duplicados (HTTP 409) o generales (HTTP 500).
+    - ¿QUÉ RETORNA?: Respuesta JSON uniforme con `ok: False` y `error`.
     """
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -103,9 +102,9 @@ def handle_db_errors(fn):
 
 def requerir_admin(fn):
     """
-    - ¿PARA QUÉ ES?: Evitar que personas sin permiso usen las funciones de mantenimiento.
-    - ¿QUÉ HACE?: Revisa si en la sesión actual existe la marca `admin_ok = True`.
-    - ¿QUÉ RETORNA?: Ejecuta la ruta solicitada si inició sesión, o devuelve error 401.
+    - ¿PARA QUÉ ES?: Proteger endpoints internos de mantenimiento.
+    - ¿QUÉ HACE?: Verifica la cookie/sesión firmada por Flask (`session["admin_ok"]`).
+    - ¿QUÉ RETORNA?: HTTP 401 si no hay sesión, o ejecuta la ruta.
     """
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -117,10 +116,9 @@ def requerir_admin(fn):
 
 def requerir_superadmin(fn):
     """
-    - ¿PARA QUÉ ES?: Proteger la gestión de usuarios (agregar, modificar y eliminar).
-    - ¿QUÉ HACE?: Comprueba que la sesión esté activa Y que el usuario logueado sea
-      exactamente el superadministrador ('admin' autenticado con su clave).
-    - ¿QUÉ RETORNA?: Ejecuta la ruta si es superadmin, o devuelve error 403 (prohibido).
+    - ¿PARA QUÉ ES?: Restringir la gestión de usuarios al superadministrador.
+    - ¿QUÉ HACE?: Comprueba sesión activa y bandera `is_superadmin`.
+    - ¿QUÉ RETORNA?: HTTP 403 si no tiene permiso, o ejecuta la ruta.
     """
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -218,16 +216,17 @@ th{color:var(--bright);background:#201811}
       <button class="tab" onclick="abrirTab('asignaciones',this)">3. Asignaciones</button>
       <button class="tab" onclick="abrirTab('fotos',this)">4. Fotos / Galería</button>
       <button class="tab" onclick="abrirTab('informes',this)">5. Informes</button>
-      <!-- Pestaña 6: Solo visible si el usuario se logueó como admin / admin123 -->
       <button id="tab-btn-usuarios" class="tab" style="display:none" onclick="abrirTab('usuarios',this)">6. Usuarios</button>
     </div>
 
-    <!-- TAB 1: EMPLEADOS -->
+    <!-- TAB 1: EMPLEADOS (ahora incluye Cédula obligatoria y Celular opcional) -->
     <div id="tab-empleados" class="panel active">
       <div class="card">
         <h3 style="margin-top:0;color:var(--bright)">Registrar / Modificar Empleado</h3>
         <input type="hidden" id="emp-id" />
         <div class="row">
+          <div><label>Cédula * (única)</label><input id="emp-cedula" placeholder="V-12345678" /></div>
+          <div><label>Celular (opcional)</label><input id="emp-celular" placeholder="0414-0000000" /></div>
           <div><label>Nombres *</label><input id="emp-nombres" placeholder="Carlos" /></div>
           <div><label>Apellidos *</label><input id="emp-apellidos" placeholder="Pérez" /></div>
         </div>
@@ -239,7 +238,10 @@ th{color:var(--bright);background:#201811}
       </div>
       <div class="card">
         <strong>Lista de Empleados</strong>
-        <table><thead><tr><th>ID</th><th>Nombre Completo</th><th>Acciones</th></tr></thead><tbody id="tbody-emp"></tbody></table>
+        <table>
+          <thead><tr><th>ID</th><th>Cédula</th><th>Nombre Completo</th><th>Celular</th><th>Acciones</th></tr></thead>
+          <tbody id="tbody-emp"></tbody>
+        </table>
       </div>
     </div>
 
@@ -322,7 +324,7 @@ th{color:var(--bright);background:#201811}
       </div>
     </div>
 
-    <!-- TAB 6: USUARIOS (Solo visible para admin / admin123) -->
+    <!-- TAB 6: USUARIOS -->
     <div id="tab-usuarios" class="panel">
       <div class="card">
         <h3 style="margin-top:0;color:var(--bright)">👥 Agregar / Modificar Usuario Administrador</h3>
@@ -332,17 +334,11 @@ th{color:var(--bright);background:#201811}
           <div><label>Contraseña (vacía si no cambia al editar)</label><input id="usr-clave" type="password" placeholder="••••••" /></div>
           <div>
             <label>Rol</label>
-            <select id="usr-rol">
-              <option value="ADMIN">ADMIN</option>
-              <option value="OPERADOR">OPERADOR</option>
-            </select>
+            <select id="usr-rol"><option value="ADMIN">ADMIN</option><option value="OPERADOR">OPERADOR</option></select>
           </div>
           <div>
             <label>Activo</label>
-            <select id="usr-activo">
-              <option value="SI">SI</option>
-              <option value="NO">NO</option>
-            </select>
+            <select id="usr-activo"><option value="SI">SI</option><option value="NO">NO</option></select>
           </div>
         </div>
         <div style="display:flex;gap:8px;margin-top:12px">
@@ -364,7 +360,6 @@ th{color:var(--bright);background:#201811}
 
 <script>
 const $ = (id) => document.getElementById(id);
-
 let _busyCount = 0;
 let _esSuperAdmin = false;
 
@@ -407,8 +402,7 @@ async function iniciarSesion() {
   $('login-msg').textContent = 'Verificando...';
   try {
     const d = await apiConAviso('/api/admin/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ usuario: $('login-usuario').value.trim(), clave: $('login-clave').value })
     }, 'Verificando credenciales...', 'Autenticando en Neon');
     _esSuperAdmin = Boolean(d.is_superadmin);
@@ -417,12 +411,9 @@ async function iniciarSesion() {
     $('btn-logout').style.display = 'inline-block';
     $('tab-btn-usuarios').style.display = _esSuperAdmin ? 'inline-block' : 'none';
     const hoy = new Date().toISOString().slice(0, 10);
-    $('inf-desde').value = hoy;
-    $('inf-hasta').value = hoy;
+    $('inf-desde').value = hoy; $('inf-hasta').value = hoy;
     await cargarTodo();
-  } catch (e) {
-    $('login-msg').textContent = e.message;
-  }
+  } catch (e) { $('login-msg').textContent = e.message; }
 }
 
 async function cerrarSesion() {
@@ -436,25 +427,23 @@ async function cargarTodo() {
   $('tbody-emp').innerHTML = d.empleados.map(e => `
     <tr>
       <td>${e.id_empleado}</td>
+      <td>${esc(e.cedula || '—')}</td>
       <td>${esc(e.nombres)} ${esc(e.apellidos)}</td>
+      <td>${esc(e.celular || '—')}</td>
       <td style="white-space:nowrap">
-        <button class="tab" onclick="editarEmpleado(${e.id_empleado},'${esc(e.nombres)}','${esc(e.apellidos)}')">Editar</button>
+        <button class="tab" onclick="editarEmpleado(${e.id_empleado},'${esc(e.cedula || '')}','${esc(e.nombres)}','${esc(e.apellidos)}','${esc(e.celular || '')}')">Editar</button>
         <button class="tab" style="background:#7f1d1d;color:#fff" onclick="eliminarEmpleado(${e.id_empleado})">Eliminar</button>
       </td>
     </tr>`).join('');
 
-  const optAreas = d.areas.map(a => `<option value="${a.id_area}">${esc(a.nom_area)} - ${esc(a.nom_departamento || 'General')}</option>`).join('');
-  $('srv-area').innerHTML = optAreas;
-  const optEmp = d.empleados.map(e => `<option value="${e.id_empleado}">${esc(e.nombres)} ${esc(e.apellidos)}</option>`).join('');
-  $('asig-emp').innerHTML = optEmp;
+  $('srv-area').innerHTML = d.areas.map(a => `<option value="${a.id_area}">${esc(a.nom_area)} - ${esc(a.nom_departamento || 'General')}</option>`).join('');
+  $('asig-emp').innerHTML = d.empleados.map(e => `<option value="${e.id_empleado}">${esc(e.nombres)} ${esc(e.apellidos)} (${esc(e.cedula || '')})</option>`).join('');
   const optSrv = d.servicios.map(s => `<option value="${s.id_servicio}">${esc(s.nom_servicio)} [${esc(s.estilo || 'Estándar')}]</option>`).join('');
-  $('asig-srv').innerHTML = optSrv;
-  $('foto-srv').innerHTML = optSrv;
+  $('asig-srv').innerHTML = optSrv; $('foto-srv').innerHTML = optSrv;
 
   $('tbody-srv').innerHTML = d.servicios.map(s => `
     <tr>
-      <td>${s.id_servicio}</td><td>${esc(s.nom_area)}</td>
-      <td>${esc(s.nom_servicio)}</td><td>$${Number(s.precio).toFixed(2)}</td>
+      <td>${s.id_servicio}</td><td>${esc(s.nom_area)}</td><td>${esc(s.nom_servicio)}</td><td>$${Number(s.precio).toFixed(2)}</td>
       <td><button class="tab" style="background:#7f1d1d;color:#fff" onclick="eliminarServicio(${s.id_servicio})">Borrar</button></td>
     </tr>`).join('');
 
@@ -467,28 +456,33 @@ async function cargarTodo() {
 
   $('tbody-gal').innerHTML = (d.galeria || []).map(g => `
     <tr>
-      <td>${g.id_galeria}</td>
-      <td>${esc(g.servicio)}</td>
-      <td>${esc(g.descripcion || '—')}</td>
-      <td>${esc(g.fecha || '—')}</td>
+      <td>${g.id_galeria}</td><td>${esc(g.servicio)}</td><td>${esc(g.descripcion || '—')}</td><td>${esc(g.fecha || '—')}</td>
       <td><button class="tab" style="background:#7f1d1d;color:#fff" onclick="eliminarFotoGaleria(${g.id_galeria})">Borrar</button></td>
     </tr>`).join('');
 
-  if (_esSuperAdmin) {
-    await cargarUsuarios();
-  }
+  if (_esSuperAdmin) await cargarUsuarios();
 }
 
 /* --- Empleados --- */
-function editarEmpleado(id, n, a) {
-  $('emp-id').value = id; $('emp-nombres').value = n; $('emp-apellidos').value = a;
+function editarEmpleado(id, cedula, n, a, celular) {
+  $('emp-id').value = id;
+  $('emp-cedula').value = cedula;
+  $('emp-nombres').value = n;
+  $('emp-apellidos').value = a;
+  $('emp-celular').value = celular;
 }
 function limpiarFormEmpleado() {
-  $('emp-id').value = ''; $('emp-nombres').value = ''; $('emp-apellidos').value = ''; $('emp-msg').textContent = '';
+  $('emp-id').value = ''; $('emp-cedula').value = ''; $('emp-nombres').value = '';
+  $('emp-apellidos').value = ''; $('emp-celular').value = ''; $('emp-msg').textContent = '';
 }
 async function guardarEmpleado() {
   const id = $('emp-id').value;
-  const body = JSON.stringify({ nombres: $('emp-nombres').value.trim(), apellidos: $('emp-apellidos').value.trim() });
+  const body = JSON.stringify({
+    cedula: $('emp-cedula').value.trim(),
+    nombres: $('emp-nombres').value.trim(),
+    apellidos: $('emp-apellidos').value.trim(),
+    celular: $('emp-celular').value.trim(),
+  });
   try {
     const d = id
       ? await apiConAviso(`/api/admin/empleados/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }, 'Actualizando empleado...', 'Guardando cambios en Neon')
@@ -575,10 +569,7 @@ async function subirFotoGaleria() {
   try {
     const d = await apiConAviso('/api/admin/galeria', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id_servicio: Number($('foto-srv').value), descripcion: $('foto-desc').value.trim(),
-        doc_frente: frente, doc_lado: lado, doc_atras: atras
-      })
+      body: JSON.stringify({ id_servicio: Number($('foto-srv').value), descripcion: $('foto-desc').value.trim(), doc_frente: frente, doc_lado: lado, doc_atras: atras })
     }, 'Subiendo fotos...', 'Guardando galería en Neon PostgreSQL');
     $('foto-msg').textContent = d.message;
     $('foto-desc').value = ''; $('foto-frente').value = ''; $('foto-lado').value = ''; $('foto-atras').value = '';
@@ -589,8 +580,7 @@ async function eliminarFotoGaleria(id) {
   if (!confirm('¿Eliminar esta foto de la galería?')) return;
   try {
     const d = await apiConAviso(`/api/admin/galeria/${id}`, { method: 'DELETE' }, 'Eliminando foto...', 'Borrando registro en Neon');
-    $('foto-msg').textContent = d.message;
-    await cargarTodo();
+    $('foto-msg').textContent = d.message; await cargarTodo();
   } catch (e) { $('foto-msg').textContent = e.message; }
 }
 
@@ -619,9 +609,7 @@ async function cargarUsuarios() {
     const d = await apiConAviso('/api/admin/usuarios', {}, 'Cargando usuarios...', 'Consultando cuentas en Neon');
     $('tbody-usr').innerHTML = (d.usuarios || []).map(u => `
       <tr>
-        <td>${u.id_usuario}</td>
-        <td>${esc(u.usuario)}</td>
-        <td>${esc(u.rol)}</td>
+        <td>${u.id_usuario}</td><td>${esc(u.usuario)}</td><td>${esc(u.rol)}</td>
         <td class="${u.activo==='SI'?'badge-si':'badge-no'}">${u.activo}</td>
         <td style="white-space:nowrap">
           <button class="tab" onclick="editarUsuario(${u.id_usuario},'${esc(u.usuario)}','${esc(u.rol)}','${esc(u.activo)}')">Editar</button>
@@ -631,44 +619,27 @@ async function cargarUsuarios() {
   } catch (e) { $('usr-msg').textContent = e.message; }
 }
 function editarUsuario(id, usuario, rol, activo) {
-  $('usr-id').value = id;
-  $('usr-nombre').value = usuario;
-  $('usr-clave').value = '';
-  $('usr-rol').value = rol;
-  $('usr-activo').value = activo;
+  $('usr-id').value = id; $('usr-nombre').value = usuario; $('usr-clave').value = ''; $('usr-rol').value = rol; $('usr-activo').value = activo;
   $('usr-msg').textContent = `Editando usuario: ${usuario}`;
 }
 function limpiarFormUsuario() {
-  $('usr-id').value = '';
-  $('usr-nombre').value = '';
-  $('usr-clave').value = '';
-  $('usr-rol').value = 'ADMIN';
-  $('usr-activo').value = 'SI';
-  $('usr-msg').textContent = '';
+  $('usr-id').value = ''; $('usr-nombre').value = ''; $('usr-clave').value = ''; $('usr-rol').value = 'ADMIN'; $('usr-activo').value = 'SI'; $('usr-msg').textContent = '';
 }
 async function guardarUsuario() {
   const id = $('usr-id').value;
-  const payload = {
-    usuario: $('usr-nombre').value.trim(),
-    clave: $('usr-clave').value,
-    rol: $('usr-rol').value,
-    activo: $('usr-activo').value
-  };
+  const payload = { usuario: $('usr-nombre').value.trim(), clave: $('usr-clave').value, rol: $('usr-rol').value, activo: $('usr-activo').value };
   try {
     const d = id
       ? await apiConAviso(`/api/admin/usuarios/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }, 'Actualizando usuario...', 'Guardando cambios en Neon')
       : await apiConAviso('/api/admin/usuarios', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }, 'Creando usuario...', 'Encriptando clave y guardando en Neon');
-    $('usr-msg').textContent = d.message;
-    limpiarFormUsuario();
-    await cargarUsuarios();
+    $('usr-msg').textContent = d.message; limpiarFormUsuario(); await cargarUsuarios();
   } catch (e) { $('usr-msg').textContent = e.message; }
 }
 async function eliminarUsuario(id, nombre) {
   if (!confirm(`¿Eliminar al usuario "${nombre}"?`)) return;
   try {
     const d = await apiConAviso(`/api/admin/usuarios/${id}`, { method: 'DELETE' }, 'Eliminando usuario...', 'Borrando cuenta en Neon');
-    $('usr-msg').textContent = d.message;
-    await cargarUsuarios();
+    $('usr-msg').textContent = d.message; await cargarUsuarios();
   } catch (e) { $('usr-msg').textContent = e.message; }
 }
 </script>
@@ -679,12 +650,6 @@ async function eliminarUsuario(id, nombre) {
 
 @mant_bp.route("/mantenimiento")
 def pagina_mantenimiento():
-    """
-    - ¿PARA QUÉ ES?: Mostrar la página principal de mantenimiento en el navegador.
-    - ¿QUÉ HACE?: Primero verifica que la tabla usuarios_admin exista y luego
-      entrega el código HTML completo con el login y las pestañas.
-    - ¿QUÉ RETORNA?: La página web de mantenimiento lista para usar (HTTP 200).
-    """
     inicializar_tabla_admin()
     return render_template_string(MANT_HTML)
 
@@ -692,13 +657,6 @@ def pagina_mantenimiento():
 @mant_bp.route("/api/admin/login", methods=["POST"])
 @handle_db_errors
 def admin_login():
-    """
-    - ¿PARA QUÉ ES?: Validar el usuario y contraseña cuando alguien intenta entrar.
-    - ¿QUÉ HACE?: Busca al usuario activo en Neon y compara la clave usando
-      check_password_hash. Si es 'admin' con 'admin123', marca la sesión como
-      superadmin para mostrar la pestaña 6 (Usuarios).
-    - ¿QUÉ RETORNA?: JSON con ok=True, rol e is_superadmin, o error 401 si falla.
-    """
     inicializar_tabla_admin()
     payload = request.get_json(force=True) or {}
     usuario = (payload.get("usuario") or "").strip()
@@ -723,11 +681,6 @@ def admin_login():
 
 @mant_bp.route("/api/admin/logout", methods=["POST"])
 def admin_logout():
-    """
-    - ¿PARA QUÉ ES?: Cerrar la sesión del administrador.
-    - ¿QUÉ HACE?: Borra todos los datos guardados en `session`.
-    - ¿QUÉ RETORNA?: JSON confirmando que la sesión se cerró (ok=True).
-    """
     session.clear()
     return jsonify({"ok": True})
 
@@ -736,17 +689,14 @@ def admin_logout():
 @requerir_admin
 @handle_db_errors
 def admin_resumen():
-    """
-    - ¿PARA QUÉ ES?: Traer toda la información necesaria para llenar el panel al entrar.
-    - ¿QUÉ HACE?: Consulta en Neon las tablas empleado, area, servicio,
-      empleado_servicio y galeria.
-    - ¿QUÉ RETORNA?: Un JSON con las 5 listas listas para mostrarse en las tablas.
-    """
     conn = conectar_bd()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT id_empleado, nombres, apellidos FROM empleado ORDER BY nombres ASC")
-        empleados = [{"id_empleado": r[0], "nombres": r[1], "apellidos": r[2]} for r in cur.fetchall()]
+        cur.execute("SELECT id_empleado, cedula, nombres, apellidos, celular FROM empleado ORDER BY nombres ASC")
+        empleados = [
+            {"id_empleado": r[0], "cedula": r[1], "nombres": r[2], "apellidos": r[3], "celular": r[4]}
+            for r in cur.fetchall()
+        ]
 
         cur.execute("SELECT id_area, nom_area, nom_departamento FROM area ORDER BY nom_area ASC")
         areas = [{"id_area": r[0], "nom_area": r[1], "nom_departamento": r[2]} for r in cur.fetchall()]
@@ -777,12 +727,8 @@ def admin_resumen():
     finally:
         conn.close()
     return jsonify({
-        "ok": True,
-        "empleados": empleados,
-        "areas": areas,
-        "servicios": servicios,
-        "asignaciones": asignaciones,
-        "galeria": galeria,
+        "ok": True, "empleados": empleados, "areas": areas,
+        "servicios": servicios, "asignaciones": asignaciones, "galeria": galeria,
     })
 
 
@@ -791,19 +737,28 @@ def admin_resumen():
 @handle_db_errors
 def crear_empleado():
     """
-    - ¿PARA QUÉ ES?: Registrar un nuevo empleado.
-    - ¿QUÉ HACE?: Toma nombres y apellidos enviados por el formulario y los inserta en la tabla `empleado`.
-    - ¿QUÉ RETORNA?: JSON confirmando que se guardó o error 400 si faltan datos.
+    - ¿PARA QUÉ ES?: Registrar un empleado cumpliendo las restricciones NOT NULL de Neon.
+    - ¿QUÉ HACE?: Valida `cedula`, `nombres` y `apellidos`; normaliza `celular` a None si va vacío.
+    - ¿QUÉ RETORNA?: JSON con ok=True o 400 si falta algún dato obligatorio.
     """
     p = request.get_json(force=True) or {}
-    n, a = (p.get("nombres") or "").strip(), (p.get("apellidos") or "").strip()
-    if not n or not a:
-        return jsonify({"ok": False, "error": "Nombres y apellidos son obligatorios"}), 400
+    cedula = (p.get("cedula") or "").strip()
+    n = (p.get("nombres") or "").strip()
+    a = (p.get("apellidos") or "").strip()
+    celular = (p.get("celular") or "").strip() or None
+    if not cedula or not n or not a:
+        return jsonify({"ok": False, "error": "Cédula, nombres y apellidos son obligatorios"}), 400
     conn = conectar_bd()
     try:
         cur = conn.cursor()
-        cur.execute("INSERT INTO empleado (nombres, apellidos) VALUES (%s, %s)", (n, a))
+        cur.execute(
+            "INSERT INTO empleado (cedula, nombres, apellidos, celular) VALUES (%s, %s, %s, %s)",
+            (cedula, n, a, celular),
+        )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": "Empleado registrado"})
@@ -813,18 +768,24 @@ def crear_empleado():
 @requerir_admin
 @handle_db_errors
 def editar_empleado(id_emp):
-    """
-    - ¿PARA QUÉ ES?: Cambiar el nombre o apellido de un empleado ya registrado.
-    - ¿QUÉ HACE?: Actualiza el registro en `empleado` que coincida con `id_emp`.
-    - ¿QUÉ RETORNA?: JSON confirmando la actualización.
-    """
     p = request.get_json(force=True) or {}
-    n, a = (p.get("nombres") or "").strip(), (p.get("apellidos") or "").strip()
+    cedula = (p.get("cedula") or "").strip()
+    n = (p.get("nombres") or "").strip()
+    a = (p.get("apellidos") or "").strip()
+    celular = (p.get("celular") or "").strip() or None
+    if not cedula or not n or not a:
+        return jsonify({"ok": False, "error": "Cédula, nombres y apellidos son obligatorios"}), 400
     conn = conectar_bd()
     try:
         cur = conn.cursor()
-        cur.execute("UPDATE empleado SET nombres = %s, apellidos = %s WHERE id_empleado = %s", (n, a, id_emp))
+        cur.execute(
+            "UPDATE empleado SET cedula = %s, nombres = %s, apellidos = %s, celular = %s WHERE id_empleado = %s",
+            (cedula, n, a, celular, id_emp),
+        )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": "Empleado actualizado"})
@@ -834,12 +795,6 @@ def editar_empleado(id_emp):
 @requerir_admin
 @handle_db_errors
 def eliminar_empleado(id_emp):
-    """
-    - ¿PARA QUÉ ES?: Borrar un empleado de la base de datos.
-    - ¿QUÉ HACE?: Primero verifica si tiene citas en `servicios_agendados`. Si no
-      tiene, borra sus asignaciones de servicios y luego al empleado.
-    - ¿QUÉ RETORNA?: JSON confirmando el borrado o error 409 si tiene historial.
-    """
     conn = conectar_bd()
     try:
         cur = conn.cursor()
@@ -849,6 +804,9 @@ def eliminar_empleado(id_emp):
         cur.execute("DELETE FROM empleado_servicio WHERE id_empleado = %s", (id_emp,))
         cur.execute("DELETE FROM empleado WHERE id_empleado = %s", (id_emp,))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": "Empleado eliminado"})
@@ -858,11 +816,6 @@ def eliminar_empleado(id_emp):
 @requerir_admin
 @handle_db_errors
 def crear_area():
-    """
-    - ¿PARA QUÉ ES?: Crear un área o departamento de trabajo.
-    - ¿QUÉ HACE?: Guarda el nombre del área y su departamento en la tabla `area`.
-    - ¿QUÉ RETORNA?: JSON confirmando la creación.
-    """
     p = request.get_json(force=True) or {}
     nom, dep = (p.get("nom_area") or "").strip(), (p.get("nom_departamento") or "").strip()
     if not nom:
@@ -872,6 +825,9 @@ def crear_area():
         cur = conn.cursor()
         cur.execute("INSERT INTO area (nom_area, nom_departamento) VALUES (%s, %s)", (nom, dep))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": "Área creada"})
@@ -881,11 +837,6 @@ def crear_area():
 @requerir_admin
 @handle_db_errors
 def crear_servicio():
-    """
-    - ¿PARA QUÉ ES?: Agregar un nuevo servicio al catálogo.
-    - ¿QUÉ HACE?: Inserta área, nombre, estilo y precio en la tabla `servicio`.
-    - ¿QUÉ RETORNA?: JSON confirmando que el servicio fue creado.
-    """
     p = request.get_json(force=True) or {}
     nom = (p.get("nom_servicio") or "").strip()
     estilo = (p.get("estilo") or "").strip()
@@ -901,6 +852,9 @@ def crear_servicio():
             (int(id_area), nom, estilo, precio),
         )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": "Servicio creado"})
@@ -910,12 +864,6 @@ def crear_servicio():
 @requerir_admin
 @handle_db_errors
 def eliminar_servicio(id_srv):
-    """
-    - ¿PARA QUÉ ES?: Borrar un servicio del catálogo.
-    - ¿QUÉ HACE?: Comprueba que no tenga citas ni fotos en la galería; si está
-      libre, elimina sus asignaciones y luego el servicio.
-    - ¿QUÉ RETORNA?: JSON confirmando el borrado o error 409 si está en uso.
-    """
     conn = conectar_bd()
     try:
         cur = conn.cursor()
@@ -928,6 +876,9 @@ def eliminar_servicio(id_srv):
         cur.execute("DELETE FROM empleado_servicio WHERE id_servicio = %s", (id_srv,))
         cur.execute("DELETE FROM servicio WHERE id_servicio = %s", (id_srv,))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": "Servicio eliminado"})
@@ -937,11 +888,6 @@ def eliminar_servicio(id_srv):
 @requerir_admin
 @handle_db_errors
 def asignar_servicio():
-    """
-    - ¿PARA QUÉ ES?: Indicar qué empleado realiza qué servicio.
-    - ¿QUÉ HACE?: Crea la relación en `empleado_servicio` o, si ya existía, la reactiva ('SI').
-    - ¿QUÉ RETORNA?: JSON confirmando la asignación.
-    """
     p = request.get_json(force=True) or {}
     ie, isv = int(p.get("id_empleado")), int(p.get("id_servicio"))
     conn = conectar_bd()
@@ -953,6 +899,9 @@ def asignar_servicio():
         else:
             cur.execute("INSERT INTO empleado_servicio (id_empleado, id_servicio, activo) VALUES (%s, %s, 'SI')", (ie, isv))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": "Asignación activada"})
@@ -962,11 +911,6 @@ def asignar_servicio():
 @requerir_admin
 @handle_db_errors
 def toggle_asignacion():
-    """
-    - ¿PARA QUÉ ES?: Encender o apagar una asignación sin borrarla.
-    - ¿QUÉ HACE?: Cambia el campo `activo` de 'SI' a 'NO' (o viceversa).
-    - ¿QUÉ RETORNA?: JSON con el nuevo estado (`activo`).
-    """
     p = request.get_json(force=True) or {}
     ie, isv = int(p.get("id_empleado")), int(p.get("id_servicio"))
     conn = conectar_bd()
@@ -979,6 +923,9 @@ def toggle_asignacion():
         nuevo = "SI" if (row[0] or "NO").upper() != "SI" else "NO"
         cur.execute("UPDATE empleado_servicio SET activo = %s WHERE id_empleado = %s AND id_servicio = %s", (nuevo, ie, isv))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "activo": nuevo})
@@ -988,12 +935,6 @@ def toggle_asignacion():
 @requerir_admin
 @handle_db_errors
 def subir_galeria():
-    """
-    - ¿PARA QUÉ ES?: Guardar nuevas fotos de un servicio en la galería.
-    - ¿QUÉ HACE?: Recibe las imágenes en formato Base64 (frente, lado y atrás)
-      junto con una descripción y la fecha actual, y las inserta en `galeria`.
-    - ¿QUÉ RETORNA?: JSON confirmando que las fotos fueron guardadas.
-    """
     p = request.get_json(force=True) or {}
     id_srv = int(p.get("id_servicio"))
     frente = p.get("doc_frente") or ""
@@ -1014,6 +955,9 @@ def subir_galeria():
             (id_srv, frente, lado, atras, desc, hoy),
         )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": "Fotos guardadas en la galería"})
@@ -1023,16 +967,14 @@ def subir_galeria():
 @requerir_admin
 @handle_db_errors
 def eliminar_galeria(id_gal):
-    """
-    - ¿PARA QUÉ ES?: Eliminar una entrada de fotos de la galería.
-    - ¿QUÉ HACE?: Borra de la tabla `galeria` el registro con el `id_gal` indicado.
-    - ¿QUÉ RETORNA?: JSON confirmando que la foto fue eliminada.
-    """
     conn = conectar_bd()
     try:
         cur = conn.cursor()
         cur.execute("DELETE FROM galeria WHERE id_galeria = %s", (id_gal,))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": "Foto eliminada de la galería"})
@@ -1042,12 +984,6 @@ def eliminar_galeria(id_gal):
 @requerir_admin
 @handle_db_errors
 def admin_informes():
-    """
-    - ¿PARA QUÉ ES?: Consultar el historial de citas y dinero entre dos fechas.
-    - ¿QUÉ HACE?: Filtra las citas entre `desde` y `hasta` y las ordena por horas
-      (HORAS) o agrupadas por empleado (EMPLEADO), calculando los totales.
-    - ¿QUÉ RETORNA?: JSON con las filas encontradas y el resumen de totales.
-    """
     modo = (request.args.get("modo") or "HORAS").upper()
     hoy = datetime.date.today().strftime("%Y-%m-%d")
     desde = (request.args.get("desde") or hoy).strip()
@@ -1092,26 +1028,15 @@ def admin_informes():
     })
 
 
-# --- GESTIÓN DE USUARIOS (SOLO SUPERADMIN: admin / admin123) ---
-
 @mant_bp.route("/api/admin/usuarios", methods=["GET"])
 @requerir_superadmin
 @handle_db_errors
 def listar_usuarios():
-    """
-    - ¿PARA QUÉ ES?: Ver la lista de usuarios que pueden entrar a mantenimiento.
-    - ¿QUÉ HACE?: Consulta id_usuario, usuario, rol y activo en `usuarios_admin`
-      (sin enviar las contraseñas por seguridad).
-    - ¿QUÉ RETORNA?: JSON con la lista `usuarios`.
-    """
     conn = conectar_bd()
     try:
         cur = conn.cursor()
         cur.execute("SELECT id_usuario, usuario, COALESCE(rol,'ADMIN'), COALESCE(activo,'SI') FROM usuarios_admin ORDER BY id_usuario ASC")
-        usuarios = [
-            {"id_usuario": r[0], "usuario": r[1], "rol": r[2], "activo": r[3].upper()}
-            for r in cur.fetchall()
-        ]
+        usuarios = [{"id_usuario": r[0], "usuario": r[1], "rol": r[2], "activo": r[3].upper()} for r in cur.fetchall()]
     finally:
         conn.close()
     return jsonify({"ok": True, "usuarios": usuarios})
@@ -1121,12 +1046,6 @@ def listar_usuarios():
 @requerir_superadmin
 @handle_db_errors
 def crear_usuario():
-    """
-    - ¿PARA QUÉ ES?: Crear un nuevo usuario para mantenimiento con clave segura.
-    - ¿QUÉ HACE?: Toma el nombre de usuario y contraseña, encripta la contraseña
-      con `generate_password_hash` y guarda todo en `usuarios_admin`.
-    - ¿QUÉ RETORNA?: JSON confirmando que el usuario fue creado.
-    """
     p = request.get_json(force=True) or {}
     usr = (p.get("usuario") or "").strip()
     pwd = p.get("clave") or ""
@@ -1142,6 +1061,9 @@ def crear_usuario():
             (usr, generate_password_hash(pwd), rol, activo),
         )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": f"Usuario '{usr}' creado correctamente"})
@@ -1151,12 +1073,6 @@ def crear_usuario():
 @requerir_superadmin
 @handle_db_errors
 def modificar_usuario(id_usr):
-    """
-    - ¿PARA QUÉ ES?: Modificar un usuario existente.
-    - ¿QUÉ HACE?: Actualiza usuario, rol y estado activo. Si el campo `clave` no
-      está vacío, también encripta y reemplaza su contraseña.
-    - ¿QUÉ RETORNA?: JSON confirmando la actualización.
-    """
     p = request.get_json(force=True) or {}
     usr = (p.get("usuario") or "").strip()
     pwd = p.get("clave") or ""
@@ -1178,6 +1094,9 @@ def modificar_usuario(id_usr):
                 (usr, rol, activo, id_usr),
             )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": f"Usuario '{usr}' actualizado"})
@@ -1187,12 +1106,6 @@ def modificar_usuario(id_usr):
 @requerir_superadmin
 @handle_db_errors
 def eliminar_usuario(id_usr):
-    """
-    - ¿PARA QUÉ ES?: Eliminar un usuario de la tabla `usuarios_admin`.
-    - ¿QUÉ HACE?: Impide borrar al usuario principal 'admin' para evitar quedar
-      bloqueado fuera del sistema; para cualquier otro, lo elimina de Neon.
-    - ¿QUÉ RETORNA?: JSON confirmando el borrado o error 400 si intentas borrar a 'admin'.
-    """
     conn = conectar_bd()
     try:
         cur = conn.cursor()
@@ -1204,12 +1117,14 @@ def eliminar_usuario(id_usr):
             return jsonify({"ok": False, "error": "No se puede eliminar al usuario principal 'admin'."}), 400
         cur.execute("DELETE FROM usuarios_admin WHERE id_usuario = %s", (id_usr,))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return jsonify({"ok": True, "message": "Usuario eliminado"})
 
 
-# Permite ejecutar mantenimiento.py de forma independiente si se desea
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "cambia-esta-clave-en-render")
 app.register_blueprint(mant_bp)
