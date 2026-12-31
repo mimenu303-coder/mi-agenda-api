@@ -6,6 +6,11 @@ import psycopg2
 
 app = Flask(__name__)
 
+from mantenimiento import mant_bp
+
+app.secret_key = os.environ.get("SECRET_KEY", "cambia-esta-clave-en-render")
+app.register_blueprint(mant_bp)
+
 # Lee DATABASE_URL desde las variables de entorno de Render/servidor.
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 
